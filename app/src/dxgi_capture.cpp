@@ -1,0 +1,48 @@
+#include "dxgi_capture.hpp"
+#include <algorithm>
+#include <cstring>
+#include <stdexcept>
+namespace mrzh {
+DxgiCapture::DxgiCapture(int requested_output, int requested_width, int requested_height) {
+  Microsoft::WRL::ComPtr<IDXGIFactory1> factory;
+  if(FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) throw std::runtime_error("CreateDXGIFactory1 failed");
+  Microsoft::WRL::ComPtr<IDXGIAdapter1> selected_adapter;
+  Microsoft::WRL::ComPtr<IDXGIOutput> selected_output;
+  int flat_index=0;
+  for(UINT ai=0;;++ai){
+    Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter; if(factory->EnumAdapters1(ai,&adapter)==DXGI_ERROR_NOT_FOUND) break;
+    for(UINT oi=0;;++oi){
+      Microsoft::WRL::ComPtr<IDXGIOutput> output; if(adapter->EnumOutputs(oi,&output)==DXGI_ERROR_NOT_FOUND) break;
+      if(flat_index++==requested_output){selected_adapter=adapter;selected_output=output;break;}
+    }
+    if(selected_output) break;
+  }
+  if(!selected_output) throw std::runtime_error("requested DXGI output was not found");
+  D3D_FEATURE_LEVEL feature{}; const D3D_FEATURE_LEVEL levels[]{D3D_FEATURE_LEVEL_11_1,D3D_FEATURE_LEVEL_11_0};
+  if(FAILED(D3D11CreateDevice(selected_adapter.Get(),D3D_DRIVER_TYPE_UNKNOWN,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,levels,2,D3D11_SDK_VERSION,&device_,&feature,&context_))) throw std::runtime_error("D3D11CreateDevice failed");
+  Microsoft::WRL::ComPtr<IDXGIOutput1> output1; if(FAILED(selected_output.As(&output1))) throw std::runtime_error("IDXGIOutput1 unavailable");
+  if(FAILED(output1->DuplicateOutput(device_.Get(),&duplication_))) throw std::runtime_error("DuplicateOutput failed");
+  DXGI_OUTPUT_DESC output_desc{}; selected_output->GetDesc(&output_desc);
+  const int desktop_width=output_desc.DesktopCoordinates.right-output_desc.DesktopCoordinates.left;
+  const int desktop_height=output_desc.DesktopCoordinates.bottom-output_desc.DesktopCoordinates.top;
+  width_=std::clamp(requested_width,1,desktop_width); height_=std::clamp(requested_height,1,desktop_height);
+  source_x_=(desktop_width-width_)/2; source_y_=(desktop_height-height_)/2;
+  D3D11_TEXTURE2D_DESC desc{}; desc.Width=width_; desc.Height=height_; desc.MipLevels=1; desc.ArraySize=1; desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM; desc.SampleDesc.Count=1; desc.Usage=D3D11_USAGE_STAGING; desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+  if(FAILED(device_->CreateTexture2D(&desc,nullptr,&staging_))) throw std::runtime_error("staging texture creation failed");
+}
+bool DxgiCapture::grab(Frame& frame,int timeout_ms,std::string& error){
+  DXGI_OUTDUPL_FRAME_INFO info{}; Microsoft::WRL::ComPtr<IDXGIResource> resource;
+  const HRESULT acquired=duplication_->AcquireNextFrame(timeout_ms,&info,&resource);
+  if(acquired==DXGI_ERROR_WAIT_TIMEOUT) return false;
+  if(FAILED(acquired)){error="AcquireNextFrame failed: "+std::to_string(static_cast<unsigned long>(acquired));return false;}
+  Microsoft::WRL::ComPtr<ID3D11Texture2D> desktop;
+  if(FAILED(resource.As(&desktop))){duplication_->ReleaseFrame();error="desktop resource conversion failed";return false;}
+  D3D11_BOX box{static_cast<UINT>(source_x_),static_cast<UINT>(source_y_),0,static_cast<UINT>(source_x_+width_),static_cast<UINT>(source_y_+height_),1};
+  context_->CopySubresourceRegion(staging_.Get(),0,0,0,0,desktop.Get(),0,&box);
+  D3D11_MAPPED_SUBRESOURCE mapped{};
+  if(FAILED(context_->Map(staging_.Get(),0,D3D11_MAP_READ,0,&mapped))){duplication_->ReleaseFrame();error="staging texture map failed";return false;}
+  frame.width=width_; frame.height=height_; frame.bgra.resize(static_cast<size_t>(width_)*height_*4);
+  for(int row=0;row<height_;++row) std::memcpy(frame.bgra.data()+static_cast<size_t>(row)*width_*4,static_cast<const std::uint8_t*>(mapped.pData)+static_cast<size_t>(row)*mapped.RowPitch,static_cast<size_t>(width_)*4);
+  context_->Unmap(staging_.Get(),0); duplication_->ReleaseFrame(); return true;
+}
+}

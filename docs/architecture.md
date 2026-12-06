@@ -1,0 +1,38 @@
+# Architecture
+
+## Product boundary
+
+The project detects and tracks targets from user-visible image sources. It excludes process injection, protected-memory access, activation bypass, concealment, and anti-cheat evasion. Control output remains a simulation until accuracy and stability have been measured in an authorized test environment.
+
+## Pipeline
+
+```text
+Image/video or DXGI desktop region
+  -> resize and RGB normalization
+  -> ONNX Runtime inference
+  -> YOLOv8 decode and non-maximum suppression
+  -> preferred/nearest target selection
+  -> constant-velocity Kalman filter
+  -> time-based X/Y PD controller
+  -> preview and console metrics
+```
+
+Non-maximum suppression removes overlapping duplicate boxes. The Kalman filter combines measured positions with velocity. The PD controller uses position error and its rate of change; integral gain remains zero because the inspected reference configuration is effectively PD.
+
+## Model contract
+
+- File: `models/mrzh-fix.onnx`
+- Input: `images`, float32 `[1,3,320,320]`, RGB divided by 255
+- Output: `output0`, float32 `[1,6,2100]`
+- Channels: center X, center Y, width, height, head score, body score
+- Classes: `0=head`, `1=body`
+
+The embedded metadata identifies an Ultralytics PUBG model. Suitability for another scene requires representative images and videos. The metadata declares AGPL-3.0; redistribution or commercial use requires license review.
+
+## Layers
+
+Python is the reference implementation for image, video, and desktop experiments. It prefers CUDA and falls back to CPU.
+
+The native application uses DXGI Desktop Duplication, preprocesses without OpenCV, runs ONNX Runtime CUDA when available, falls back to CPU, and provides a Win32 preview. It is independent of Python and OBS.
+
+Any real actuator or standard Windows input must be a separate interface with explicit enablement, rate limits, emergency stop, and authorization checks. It is not part of this version.

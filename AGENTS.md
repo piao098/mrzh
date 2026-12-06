@@ -1,0 +1,8 @@
+# Project rules
+
+- Keep mouse or external-device output disabled by default. Tests use simulated control values only.
+- Keep Python and C++ post-processing aligned: RGB input, `1x3x320x320`, YOLOv8 output `[1,6,2100]`, classes `head` and `body`.
+- Build C++ with `scripts/build_cpp.ps1`; run all checks with `scripts/test_all.ps1`.
+- Store architecture decisions in `docs/architecture.md` and test evidence in `docs/testing.md`.
+- Do not add process injection, anti-cheat bypass, concealment, or activation-bypass code.
+- Preserve the supplied model and document any replacement model's tensor layout and class order.
