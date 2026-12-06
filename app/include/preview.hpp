@@ -6,14 +6,31 @@
 #include "core.hpp"
 #include "dxgi_capture.hpp"
 namespace mrzh {
+struct PanelSettings {
+  float confidence{0.45F},iou{0.45F};
+  float kp_x{0.37F},kd_x{0.50F},kp_y{0.28F},kd_y{0.50F};
+  float max_output{80.0F},deadzone{1.5F};
+  float process_noise{18.0F},measurement_noise{12.0F};
+  int preferred_class{0};
+};
 class PreviewWindow {
  public:
-  PreviewWindow(int width,int height); ~PreviewWindow();
+  PreviewWindow(int width,int height,const PanelSettings& initial);
+  ~PreviewWindow();
   bool pump();
-  void update(const Frame& frame,const std::vector<Detection>& detections,const std::optional<Detection>& target,const std::optional<std::array<float,2>>& predicted,float control_x,float control_y);
+  PanelSettings settings() const;
+  bool consume_save_request();
+  bool consume_reset_request();
+  void update(const Frame& frame,const std::vector<Detection>& detections,const std::optional<Detection>& target,const std::optional<std::array<float,2>>& predicted,float control_x,float control_y,double inference_ms,const std::string& provider);
  private:
   static LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wparam,LPARAM lparam);
+  HWND create_slider(int id,const wchar_t* name,int minimum,int maximum,int value,int y);
+  void update_labels();
   void paint(HDC dc);
-  HWND window_{}; Frame frame_; std::vector<Detection> detections_; std::optional<Detection> target_; std::optional<std::array<float,2>> predicted_; float control_x_{},control_y_{}; bool open_{true};
+  HWND window_{},confidence_{},iou_{},kp_x_{},kd_x_{},kp_y_{},kd_y_{},max_output_{},deadzone_{},process_noise_{},measurement_noise_{},class_combo_{};
+  int preview_width_{},preview_height_{};
+  Frame frame_; std::vector<Detection> detections_; std::optional<Detection> target_; std::optional<std::array<float,2>> predicted_;
+  float control_x_{},control_y_{}; double inference_ms_{}; std::string provider_;
+  bool open_{true},save_request_{false},reset_request_{false};
 };
 }

@@ -1,6 +1,9 @@
 #include <cassert>
 #include <cmath>
 #include <iostream>
+#include <filesystem>
+#include <fstream>
+#include "config.hpp"
 #include "core.hpp"
 int main(){
   const mrzh::Detection a{0,0,10,10,0.9F,0}, b{1,1,11,11,0.8F,0}, body{0,0,10,10,0.95F,1};
@@ -8,5 +11,6 @@ int main(){
   auto selected=mrzh::select_target({body,a},5,5,0); assert(selected&&selected->class_id==0);
   mrzh::PDController controller(0.3F,0.1F,20,1); assert(std::abs(controller.step(100,0.016F))<=20);
   mrzh::KalmanTracker tracker(18,12); tracker.update(100,100,0.016F); auto point=tracker.update(102,101,0.016F); assert(std::isfinite(point[0])&&std::isfinite(point[1]));
+  const std::filesystem::path config_path="mrzh_test_config.ini";{std::ofstream seed(config_path);seed<<"[model]\nconfidence = 0.45\n";}mrzh::Config config(config_path.string());config.set("model","confidence","0.61");config.set("control","kp_x","0.33");config.save(config_path.string());mrzh::Config loaded(config_path.string());assert(std::abs(loaded.get_float("model","confidence",0)-0.61F)<0.001F);assert(std::abs(loaded.get_float("control","kp_x",0)-0.33F)<0.001F);std::filesystem::remove(config_path);
   std::cout<<"mrzh_core_tests passed\n";
 }

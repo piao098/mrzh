@@ -35,4 +35,6 @@ Python is the reference implementation for image, video, and desktop experiments
 
 The native application uses DXGI Desktop Duplication, preprocesses without OpenCV, runs ONNX Runtime CUDA when available, falls back to CPU, and provides a Win32 preview. It is independent of Python and OBS.
 
+The preview and control panel share one native window. Confidence, NMS overlap threshold, target preference, Kalman noise, and PD values are read every frame and take effect immediately. Model path, CUDA provider, output selection, and capture dimensions remain startup settings because changing those requires rebuilding capture or inference resources.
+
 Any real actuator or standard Windows input must be a separate interface with explicit enablement, rate limits, emergency stop, and authorization checks. It is not part of this version.

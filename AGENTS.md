@@ -6,3 +6,4 @@
 - Store architecture decisions in `docs/architecture.md` and test evidence in `docs/testing.md`.
 - Do not add process injection, anti-cheat bypass, concealment, or activation-bypass code.
 - Preserve the supplied model and document any replacement model's tensor layout and class order.
+- Keep the native control panel as the primary user entrypoint; live algorithm parameters must be safe to update per frame and persist only when the user clicks Save.

@@ -1,5 +1,21 @@
 # 使用
 
+## 直接打开
+
+双击项目根目录的 `MRZH.exe`。程序会直接显示画面和右侧控制面板，不显示 PowerShell 窗口。
+
+控制面板中的参数拖动后立即生效：
+
+- `Confidence`：识别置信度，越高越严格。
+- `NMS IoU`：重复框合并强度。
+- `Kp/Kd X/Y`：水平和垂直方向的 PD 参数。
+- `Max output`：PD 仿真输出上限。
+- `Deadzone`：中心附近不响应的区域。
+- `Process/Measure noise`：卡尔曼跟踪对运动预测和检测结果的信任程度。
+- `Preferred target`：优先头部、身体或直接选择最近目标。
+
+`Save` 把当前值保存到配置，`Reset tracker` 清空当前跟踪状态。关闭窗口或按 `Esc` 退出。
+
 ## 一键测试
 
 ```powershell

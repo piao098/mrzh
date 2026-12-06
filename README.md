@@ -7,6 +7,8 @@ Independent detection and tracking project built around `models/mrzh-fix.onnx`.
 
 No mouse movement is emitted. Controller output is displayed and logged for measured tuning.
 
+Double-click `MRZH.exe` to open the native preview and control panel directly.
+
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/bootstrap.ps1
 powershell -ExecutionPolicy Bypass -File scripts/test_all.ps1

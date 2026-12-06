@@ -50,11 +50,15 @@ float PDController::step(float error, float dt) {
   previous_error_ = error;
   return std::clamp(kp_*error + kd_*derivative, -max_output_, max_output_);
 }
+void PDController::configure(float kp,float kd,float max_output,float deadzone){kp_=kp;kd_=kd;max_output_=max_output;deadzone_=deadzone;}
+void PDController::reset(){previous_error_.reset();}
 
 KalmanTracker::KalmanTracker(float process_noise, float measurement_noise)
   : process_noise_(process_noise), measurement_noise_(measurement_noise) {
   for (int i=0; i<4; ++i) covariance_[i][i] = 100;
 }
+void KalmanTracker::configure(float process_noise,float measurement_noise){process_noise_=process_noise;measurement_noise_=measurement_noise;}
+void KalmanTracker::reset(){initialized_=false;state_={};covariance_={};for(int i=0;i<4;++i)covariance_[i][i]=100;}
 std::array<float,2> KalmanTracker::update(float mx, float my, float dt_value) {
   const double dt = std::clamp(static_cast<double>(dt_value), 0.001, 0.25);
   if (!initialized_) { state_[0]=mx; state_[1]=my; initialized_=true; return {mx,my}; }

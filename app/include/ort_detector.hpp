@@ -11,6 +11,7 @@ class OrtDetector {
   OrtDetector(const std::wstring& model_path,int input_size,float confidence,float iou_threshold,bool use_cuda);
   std::vector<Detection> infer(const Frame& frame,double& inference_ms);
   const std::string& provider() const{return provider_;}
+  void set_thresholds(float confidence,float iou_threshold){confidence_=confidence;iou_threshold_=iou_threshold;}
  private:
   std::vector<float> preprocess(const Frame& frame) const;
   void create_session(const std::wstring& model_path,bool use_cuda);

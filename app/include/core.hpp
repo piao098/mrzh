@@ -18,6 +18,8 @@ class PDController {
  public:
   PDController(float kp, float kd, float max_output, float deadzone);
   float step(float error, float dt);
+  void configure(float kp,float kd,float max_output,float deadzone);
+  void reset();
  private:
   float kp_, kd_, max_output_, deadzone_;
   std::optional<float> previous_error_;
@@ -27,6 +29,8 @@ class KalmanTracker {
  public:
   KalmanTracker(float process_noise, float measurement_noise);
   std::array<float, 2> update(float measured_x, float measured_y, float dt);
+  void configure(float process_noise,float measurement_noise);
+  void reset();
  private:
   bool initialized_{false};
   std::array<double, 4> state_{};

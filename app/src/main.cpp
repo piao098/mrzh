@@ -9,6 +9,10 @@
 #include "dxgi_capture.hpp"
 #include "ort_detector.hpp"
 #include "preview.hpp"
+namespace {
+mrzh::PanelSettings load_panel(const mrzh::Config& config){mrzh::PanelSettings value;value.confidence=config.get_float("model","confidence",0.45F);value.iou=config.get_float("model","iou",0.45F);value.kp_x=config.get_float("control","kp_x",0.37F);value.kd_x=config.get_float("control","kd_x",0.5F);value.kp_y=config.get_float("control","kp_y",0.28F);value.kd_y=config.get_float("control","kd_y",0.5F);value.max_output=config.get_float("control","max_output",80);value.deadzone=config.get_float("control","deadzone",1.5F);value.process_noise=config.get_float("tracking","process_noise",18);value.measurement_noise=config.get_float("tracking","measurement_noise",12);const auto preferred=config.get("target","preferred_class","head");value.preferred_class=preferred=="body"?1:(preferred=="nearest"?-1:0);return value;}
+void save_panel(mrzh::Config& config,const mrzh::PanelSettings& value,const std::string& path){config.set("model","confidence",std::to_string(value.confidence));config.set("model","iou",std::to_string(value.iou));config.set("control","kp_x",std::to_string(value.kp_x));config.set("control","kd_x",std::to_string(value.kd_x));config.set("control","kp_y",std::to_string(value.kp_y));config.set("control","kd_y",std::to_string(value.kd_y));config.set("control","max_output",std::to_string(value.max_output));config.set("control","deadzone",std::to_string(value.deadzone));config.set("tracking","process_noise",std::to_string(value.process_noise));config.set("tracking","measurement_noise",std::to_string(value.measurement_noise));config.set("target","preferred_class",value.preferred_class==1?"body":(value.preferred_class<0?"nearest":"head"));config.save(path);}
+}
 int main(int argc,char** argv){
  try{
   std::string config_path="configs/default.ini";int frame_limit=0;bool headless=false,force_cpu=false;
@@ -17,19 +21,21 @@ int main(int argc,char** argv){
   const int width=config.get_int("capture","width",640),height=config.get_int("capture","height",640);
   mrzh::DxgiCapture capture(config.get_int("capture","output_index",0),width,height);
   mrzh::OrtDetector detector(model.wstring(),config.get_int("model","input_size",320),config.get_float("model","confidence",0.45F),config.get_float("model","iou",0.45F),config.get_bool("model","use_cuda",true)&&!force_cpu);
-  const float max_output=config.get_float("control","max_output",80),deadzone=config.get_float("control","deadzone",1.5F);
-  mrzh::PDController controller_x(config.get_float("control","kp_x",0.37F),config.get_float("control","kd_x",0.5F),max_output,deadzone),controller_y(config.get_float("control","kp_y",0.28F),config.get_float("control","kd_y",0.5F),max_output,deadzone);
-  mrzh::KalmanTracker tracker(config.get_float("tracking","process_noise",18),config.get_float("tracking","measurement_noise",12));
-  std::unique_ptr<mrzh::PreviewWindow> preview;if(!headless&&config.get_bool("display","preview",true))preview=std::make_unique<mrzh::PreviewWindow>(width,height);
+  mrzh::PanelSettings active=load_panel(config);
+  mrzh::PDController controller_x(active.kp_x,active.kd_x,active.max_output,active.deadzone),controller_y(active.kp_y,active.kd_y,active.max_output,active.deadzone);
+  mrzh::KalmanTracker tracker(active.process_noise,active.measurement_noise);
+  std::unique_ptr<mrzh::PreviewWindow> preview;if(!headless&&config.get_bool("display","preview",true))preview=std::make_unique<mrzh::PreviewWindow>(width,height,active);
   std::cout<<"provider="<<detector.provider()<<" model="<<model.string()<<" output_enabled=false\n";
   auto previous=std::chrono::steady_clock::now();int frames=0;
   while(frame_limit<=0||frames<frame_limit){
-   if(preview&&!preview->pump())break;mrzh::Frame frame;std::string error;if(!capture.grab(frame,config.get_int("capture","timeout_ms",100),error)){if(!error.empty())throw std::runtime_error(error);continue;}
+   if(preview&&!preview->pump())break;
+   if(preview){active=preview->settings();detector.set_thresholds(active.confidence,active.iou);controller_x.configure(active.kp_x,active.kd_x,active.max_output,active.deadzone);controller_y.configure(active.kp_y,active.kd_y,active.max_output,active.deadzone);tracker.configure(active.process_noise,active.measurement_noise);if(preview->consume_reset_request()){tracker.reset();controller_x.reset();controller_y.reset();}if(preview->consume_save_request())save_panel(config,active,config_path);}
+   mrzh::Frame frame;std::string error;if(!capture.grab(frame,config.get_int("capture","timeout_ms",100),error)){if(!error.empty())throw std::runtime_error(error);continue;}
    const auto now=std::chrono::steady_clock::now();const float dt=std::chrono::duration<float>(now-previous).count();previous=now;double inference_ms=0;auto detections=detector.infer(frame,inference_ms);
-   auto target=mrzh::select_target(detections,frame.width*0.5F,frame.height*0.5F,0);std::optional<std::array<float,2>> predicted;float control_x=0,control_y=0;
+   auto target=mrzh::select_target(detections,frame.width*0.5F,frame.height*0.5F,active.preferred_class);std::optional<std::array<float,2>> predicted;float control_x=0,control_y=0;
    if(target){predicted=tracker.update(target->center_x(),target->center_y(),dt);control_x=controller_x.step((*predicted)[0]-frame.width*0.5F,dt);control_y=controller_y.step((*predicted)[1]-frame.height*0.5F,dt);}
    ++frames;const int print_every=config.get_int("display","print_every",30);if(frames==1||frames%print_every==0)std::cout<<"frame="<<frames<<" detections="<<detections.size()<<" inference_ms="<<inference_ms<<" control="<<control_x<<','<<control_y<<'\n';
-   if(preview)preview->update(frame,detections,target,predicted,control_x,control_y);
+   if(preview)preview->update(frame,detections,target,predicted,control_x,control_y,inference_ms,detector.provider());
   }
   std::cout<<"completed_frames="<<frames<<'\n';return 0;
  }catch(const std::exception& e){std::cerr<<"fatal: "<<e.what()<<'\n';return 1;}

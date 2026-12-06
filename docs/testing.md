@@ -18,3 +18,5 @@ Checks include Python unit tests, real ONNX desktop inference, CMake compilation
 - C++ frame 30 inference: 14.16 ms.
 - DXGI capture: 30 consecutive frames completed.
 - Current desktop sample: zero detections, so positive-scene accuracy remains unverified.
+
+The native control panel uses standard Win32 controls. Headless regression tests continue to exercise the same runtime configuration path without opening the window.
