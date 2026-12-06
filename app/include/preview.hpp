@@ -29,6 +29,7 @@ class PreviewWindow {
   void set_output_armed(bool enabled);
   void set_hotkey_status(bool enabled,const std::wstring& name,bool binding);
   void set_output_status(const std::wstring& text,bool warning);
+  [[nodiscard]] const std::wstring& close_reason() const{return close_reason_;}
   void update(const Frame& frame,const std::vector<Detection>& detections,const std::optional<Detection>& target,const std::optional<std::array<float,2>>& predicted,float control_x,float control_y,double inference_ms,const std::string& provider);
  private:
   static LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wparam,LPARAM lparam);
@@ -41,5 +42,6 @@ class PreviewWindow {
   Frame frame_; std::vector<Detection> detections_; std::optional<Detection> target_; std::optional<std::array<float,2>> predicted_;
   float control_x_{},control_y_{}; double inference_ms_{}; std::string provider_;
   bool open_{true},save_request_{false},reset_request_{false},bind_request_{false},aim_enabled_{false},binding_{false},escape_release_required_{false},output_warning_{false};
+  std::wstring close_reason_;
 };
 }

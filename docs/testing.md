@@ -32,5 +32,8 @@ The localized panel is compiled as UTF-8. Normal-exit persistence writes only wh
 - Enable notification: the OFF-to-ON hotkey path calls `MessageBeep(MB_OK)` once. Compilation covers the call path; audible output remains a manual check because automated tests do not synthesize user input or control the desktop UI.
 - Guarded mouse-output build: passed. The native test verifies scale, fractional accumulation, and per-frame limiting without calling `SendInput`.
 - Automated runs keep the panel absent and real output unarmed. Foreground-process matching, manual checkbox authorization, actual cursor response, and `F12` emergency behavior require a short supervised manual test.
+- Escape-close policy is unit-tested: an Escape press closes only when the panel is foreground, not while the game or another application is foreground.
+- DXGI capture resources expose a reconstruction path for fullscreen/display-mode changes; `--test-capture-recovery` rebuilds them before the smoke run without enabling mouse output.
+- Stability regression on 2026-12-07: the full suite passed, including foreground-only Escape policy and a forced DXGI rebuild followed by successful CUDA capture/inference.
 
 The native control panel uses standard Win32 controls. Headless regression tests continue to exercise the same runtime configuration path without opening the window.

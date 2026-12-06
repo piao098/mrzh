@@ -21,15 +21,18 @@ mrzh::PanelSettings load_panel(const mrzh::Config& config){mrzh::PanelSettings v
 void save_panel(mrzh::Config& config,const mrzh::PanelSettings& value,int hotkey,const std::string& path){config.set("model","confidence",std::to_string(value.confidence));config.set("model","iou",std::to_string(value.iou));config.set("control","kp_x",std::to_string(value.kp_x));config.set("control","kd_x",std::to_string(value.kd_x));config.set("control","kp_y",std::to_string(value.kp_y));config.set("control","kd_y",std::to_string(value.kd_y));config.set("control","max_output",std::to_string(value.max_output));config.set("control","deadzone",std::to_string(value.deadzone));config.set("control","output_scale",std::to_string(value.output_scale));config.set("control","output_max_step",std::to_string(value.output_max_step));config.set("control","allowed_process",utf8(value.allowed_process));config.set("control","output_enabled","false");config.set("tracking","process_noise",std::to_string(value.process_noise));config.set("tracking","measurement_noise",std::to_string(value.measurement_noise));config.set("target","preferred_class",value.preferred_class==1?"body":(value.preferred_class<0?"nearest":"head"));config.set("hotkey","key",std::to_string(hotkey));config.save(path);}
 bool same_panel(const mrzh::PanelSettings& a,const mrzh::PanelSettings& b){const auto same=[](float x,float y){return std::abs(x-y)<0.0001F;};return same(a.confidence,b.confidence)&&same(a.iou,b.iou)&&same(a.kp_x,b.kp_x)&&same(a.kd_x,b.kd_x)&&same(a.kp_y,b.kp_y)&&same(a.kd_y,b.kd_y)&&same(a.max_output,b.max_output)&&same(a.deadzone,b.deadzone)&&same(a.process_noise,b.process_noise)&&same(a.measurement_noise,b.measurement_noise)&&same(a.output_scale,b.output_scale)&&same(a.output_max_step,b.output_max_step)&&a.preferred_class==b.preferred_class&&a.allowed_process==b.allowed_process;}
 void save_bmp(const mrzh::Frame& frame,const std::filesystem::path& path){if(path.has_parent_path())std::filesystem::create_directories(path.parent_path());BITMAPFILEHEADER file{};BITMAPINFOHEADER info{};file.bfType=0x4D42;file.bfOffBits=sizeof(file)+sizeof(info);file.bfSize=file.bfOffBits+static_cast<DWORD>(frame.bgra.size());info.biSize=sizeof(info);info.biWidth=frame.width;info.biHeight=-frame.height;info.biPlanes=1;info.biBitCount=32;info.biCompression=BI_RGB;info.biSizeImage=static_cast<DWORD>(frame.bgra.size());std::ofstream output(path,std::ios::binary);if(!output)throw std::runtime_error("cannot save captured frame: "+path.string());output.write(reinterpret_cast<const char*>(&file),sizeof(file));output.write(reinterpret_cast<const char*>(&info),sizeof(info));output.write(reinterpret_cast<const char*>(frame.bgra.data()),static_cast<std::streamsize>(frame.bgra.size()));}
+void runtime_log(const std::string& text){try{std::filesystem::create_directories("runs");SYSTEMTIME time{};GetLocalTime(&time);std::ofstream output("runs/mrzh.log",std::ios::app);output<<time.wYear<<'-'<<time.wMonth<<'-'<<time.wDay<<' '<<time.wHour<<':'<<time.wMinute<<':'<<time.wSecond<<" | "<<text<<'\n';}catch(...){} }
 }
 int main(int argc,char** argv){
  SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+ bool headless=false;
  try{
-  std::string config_path="configs/default.ini",dump_frame_path;int frame_limit=0;bool headless=false,force_cpu=false;
-  for(int i=1;i<argc;++i){const std::string arg=argv[i];if(arg=="--config"&&i+1<argc)config_path=argv[++i];else if(arg=="--frames"&&i+1<argc)frame_limit=std::stoi(argv[++i]);else if(arg=="--dump-frame"&&i+1<argc)dump_frame_path=argv[++i];else if(arg=="--headless")headless=true;else if(arg=="--cpu")force_cpu=true;}
+  std::string config_path="configs/default.ini",dump_frame_path;int frame_limit=0;bool force_cpu=false,test_capture_recovery=false;
+  for(int i=1;i<argc;++i){const std::string arg=argv[i];if(arg=="--config"&&i+1<argc)config_path=argv[++i];else if(arg=="--frames"&&i+1<argc)frame_limit=std::stoi(argv[++i]);else if(arg=="--dump-frame"&&i+1<argc)dump_frame_path=argv[++i];else if(arg=="--test-capture-recovery")test_capture_recovery=true;else if(arg=="--headless")headless=true;else if(arg=="--cpu")force_cpu=true;}
   mrzh::Config config(config_path);std::filesystem::path model=config.get("model","path","models/mrzh-fix.onnx");if(model.is_relative())model=std::filesystem::absolute(model);
   const int width=config.get_int("capture","width",640),height=config.get_int("capture","height",640);
   mrzh::DxgiCapture capture(config.get_int("capture","output_index",0),width,height);
+  if(test_capture_recovery){std::string recovery_error;if(!capture.recover(recovery_error))throw std::runtime_error("capture recovery self-test failed: "+recovery_error);}
   mrzh::OrtDetector detector(model.wstring(),config.get_int("model","input_size",320),config.get_float("model","confidence",0.45F),config.get_float("model","iou",0.45F),config.get_bool("model","use_cuda",true)&&!force_cpu);
   mrzh::PanelSettings active=load_panel(config);
   mrzh::PDController controller_x(active.kp_x,active.kd_x,active.max_output,active.deadzone),controller_y(active.kp_y,active.kd_y,active.max_output,active.deadzone);
@@ -41,14 +44,18 @@ int main(int argc,char** argv){
   if(preview)preview->set_hotkey_status(hotkey.enabled(),mrzh::Hotkey::name(hotkey.key()),false);
   mouse_output.configure(active.allowed_process,active.output_scale,active.output_max_step);
   std::cout<<"provider="<<detector.provider()<<" model="<<model.string()<<" output_enabled=false\n"<<"capture="<<capture.description()<<'\n';
+  runtime_log("started; "+capture.description());
   auto previous=std::chrono::steady_clock::now();int frames=0;bool frame_dumped=false;
   while(frame_limit<=0||frames<frame_limit){
-   if(preview&&!preview->pump())break;
+   if(preview&&!preview->pump()){runtime_log("normal exit requested: "+utf8(preview->close_reason()));break;}
    if(emergency_stop.update((GetAsyncKeyState(VK_F12)&0x8000)!=0)){hotkey.set_enabled(false);mouse_output.reset();tracker.reset();controller_x.reset();controller_y.reset();if(preview)preview->set_output_armed(false);MessageBeep(MB_ICONHAND);}
    if(preview&&preview->consume_bind_request())hotkey.begin_capture();
    if(hotkey.capturing())hotkey.poll_capture();else if(hotkey.poll_toggle()){tracker.reset();controller_x.reset();controller_y.reset();mouse_output.reset();if(hotkey.enabled())MessageBeep(MB_OK);}
    if(preview){preview->set_hotkey_status(hotkey.enabled(),mrzh::Hotkey::name(hotkey.key()),hotkey.capturing());active=preview->settings();detector.set_thresholds(active.confidence,active.iou);controller_x.configure(active.kp_x,active.kd_x,active.max_output,active.deadzone);controller_y.configure(active.kp_y,active.kd_y,active.max_output,active.deadzone);tracker.configure(active.process_noise,active.measurement_noise);mouse_output.configure(active.allowed_process,active.output_scale,active.output_max_step);if(preview->consume_reset_request()){tracker.reset();controller_x.reset();controller_y.reset();mouse_output.reset();}if(preview->consume_save_request()){save_panel(config,active,hotkey.key(),config_path);saved=active;saved_hotkey=hotkey.key();}}
-   mrzh::Frame frame;std::string error;if(!capture.grab(frame,config.get_int("capture","timeout_ms",100),error)){if(!error.empty())throw std::runtime_error(error);continue;}
+   mrzh::Frame frame;std::string error;const auto capture_result=capture.grab(frame,config.get_int("capture","timeout_ms",100),error);
+   if(capture_result==mrzh::CaptureResult::timeout)continue;
+   if(capture_result==mrzh::CaptureResult::recoverable_error){hotkey.set_enabled(false);mouse_output.reset();tracker.reset();controller_x.reset();controller_y.reset();if(preview){preview->set_output_armed(false);preview->set_output_status(L"画面采集中断，正在自动恢复",true);}runtime_log(error);Sleep(250);std::string recovery_error;if(capture.recover(recovery_error))runtime_log("DXGI capture recovered; "+capture.description());else runtime_log("DXGI recovery retry failed: "+recovery_error);continue;}
+   if(capture_result==mrzh::CaptureResult::fatal_error)throw std::runtime_error(error);
    if(!dump_frame_path.empty()&&!frame_dumped){save_bmp(frame,dump_frame_path);frame_dumped=true;std::cout<<"captured_frame="<<std::filesystem::absolute(dump_frame_path).string()<<'\n';}
    const auto now=std::chrono::steady_clock::now();const float dt=std::chrono::duration<float>(now-previous).count();previous=now;double inference_ms=0;auto detections=detector.infer(frame,inference_ms);
    auto target=mrzh::select_target(detections,frame.width*0.5F,frame.height*0.5F,active.preferred_class);std::optional<std::array<float,2>> predicted;float control_x=0,control_y=0;
@@ -60,6 +67,6 @@ int main(int argc,char** argv){
    if(preview)preview->update(frame,detections,target,predicted,control_x,control_y,inference_ms,detector.provider());
   }
   if(preview){active=preview->settings();if(!same_panel(active,saved)||hotkey.key()!=saved_hotkey)save_panel(config,active,hotkey.key(),config_path);}
-  std::cout<<"completed_frames="<<frames<<'\n';return 0;
- }catch(const std::exception& e){std::cerr<<"fatal: "<<e.what()<<'\n';return 1;}
+  runtime_log("stopped normally after "+std::to_string(frames)+" frames");std::cout<<"completed_frames="<<frames<<'\n';return 0;
+ }catch(const std::exception& e){runtime_log(std::string("fatal: ")+e.what());std::cerr<<"fatal: "<<e.what()<<'\n';if(!headless)MessageBoxW(nullptr,wide(std::string("程序遇到错误，详情已写入 runs\\mrzh.log：\n")+e.what()).c_str(),L"MRZH 运行错误",MB_OK|MB_ICONERROR);return 1;}
 }

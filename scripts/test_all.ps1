@@ -14,4 +14,6 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'C++ core tests failed' }
     & (Join-Path $PSScriptRoot 'run_cpp.ps1') --frames 2 --headless
     if ($LASTEXITCODE -ne 0) { throw 'C++ live smoke test failed' }
+    & (Join-Path $PSScriptRoot 'run_cpp.ps1') --frames 2 --headless --test-capture-recovery
+    if ($LASTEXITCODE -ne 0) { throw 'C++ DXGI recovery test failed' }
 } finally { Pop-Location }

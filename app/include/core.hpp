@@ -13,6 +13,7 @@ struct Detection {
 float iou(const Detection& a, const Detection& b);
 std::vector<Detection> nms(std::vector<Detection> detections, float threshold);
 std::optional<Detection> select_target(const std::vector<Detection>& detections, float center_x, float center_y, int preferred_class);
+bool should_close_from_escape(bool binding,bool escape_down,bool panel_foreground,bool release_required);
 
 class PDController {
  public:

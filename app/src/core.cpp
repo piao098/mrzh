@@ -40,6 +40,7 @@ std::optional<Detection> select_target(const std::vector<Detection>& detections,
   }
   return best ? std::optional<Detection>(*best) : std::nullopt;
 }
+bool should_close_from_escape(bool binding,bool escape_down,bool panel_foreground,bool release_required){return !binding&&escape_down&&panel_foreground&&!release_required;}
 
 PDController::PDController(float kp, float kd, float max_output, float deadzone)
   : kp_(kp), kd_(kd), max_output_(max_output), deadzone_(deadzone) {}

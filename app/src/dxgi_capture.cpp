@@ -7,7 +7,9 @@ namespace mrzh {
 namespace {
 std::string utf8(const wchar_t* text){const int size=WideCharToMultiByte(CP_UTF8,0,text,-1,nullptr,0,nullptr,nullptr);if(size<=1)return {};std::string result(static_cast<size_t>(size),'\0');WideCharToMultiByte(CP_UTF8,0,text,-1,result.data(),size,nullptr,nullptr);result.pop_back();return result;}
 }
-DxgiCapture::DxgiCapture(int requested_output, int requested_width, int requested_height) {
+DxgiCapture::DxgiCapture(int requested_output, int requested_width, int requested_height):output_index_(requested_output),requested_width_(requested_width),requested_height_(requested_height){initialize();}
+void DxgiCapture::initialize(){
+  staging_.Reset();duplication_.Reset();context_.Reset();device_.Reset();description_.clear();
   Microsoft::WRL::ComPtr<IDXGIFactory1> factory;
   if(FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) throw std::runtime_error("CreateDXGIFactory1 failed");
   Microsoft::WRL::ComPtr<IDXGIAdapter1> selected_adapter;
@@ -17,7 +19,7 @@ DxgiCapture::DxgiCapture(int requested_output, int requested_width, int requeste
     Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter; if(factory->EnumAdapters1(ai,&adapter)==DXGI_ERROR_NOT_FOUND) break;
     for(UINT oi=0;;++oi){
       Microsoft::WRL::ComPtr<IDXGIOutput> output; if(adapter->EnumOutputs(oi,&output)==DXGI_ERROR_NOT_FOUND) break;
-      if(flat_index++==requested_output){selected_adapter=adapter;selected_output=output;break;}
+      if(flat_index++==output_index_){selected_adapter=adapter;selected_output=output;break;}
     }
     if(selected_output) break;
   }
@@ -29,25 +31,28 @@ DxgiCapture::DxgiCapture(int requested_output, int requested_width, int requeste
   DXGI_OUTPUT_DESC output_desc{}; selected_output->GetDesc(&output_desc);
   const int desktop_width=output_desc.DesktopCoordinates.right-output_desc.DesktopCoordinates.left;
   const int desktop_height=output_desc.DesktopCoordinates.bottom-output_desc.DesktopCoordinates.top;
-  width_=std::clamp(requested_width,1,desktop_width); height_=std::clamp(requested_height,1,desktop_height);
+  width_=std::clamp(requested_width_,1,desktop_width); height_=std::clamp(requested_height_,1,desktop_height);
   source_x_=(desktop_width-width_)/2; source_y_=(desktop_height-height_)/2;
   DXGI_ADAPTER_DESC1 adapter_desc{};selected_adapter->GetDesc1(&adapter_desc);std::ostringstream description;description<<"adapter="<<utf8(adapter_desc.Description)<<" output="<<utf8(output_desc.DeviceName)<<" desktop="<<output_desc.DesktopCoordinates.left<<','<<output_desc.DesktopCoordinates.top<<' '<<desktop_width<<'x'<<desktop_height<<" capture="<<output_desc.DesktopCoordinates.left+source_x_<<','<<output_desc.DesktopCoordinates.top+source_y_<<' '<<width_<<'x'<<height_;description_=description.str();
   D3D11_TEXTURE2D_DESC desc{}; desc.Width=width_; desc.Height=height_; desc.MipLevels=1; desc.ArraySize=1; desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM; desc.SampleDesc.Count=1; desc.Usage=D3D11_USAGE_STAGING; desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
   if(FAILED(device_->CreateTexture2D(&desc,nullptr,&staging_))) throw std::runtime_error("staging texture creation failed");
 }
-bool DxgiCapture::grab(Frame& frame,int timeout_ms,std::string& error){
+bool DxgiCapture::recover(std::string& error) noexcept{try{initialize();error.clear();return true;}catch(const std::exception& e){error=e.what();return false;}}
+CaptureResult DxgiCapture::grab(Frame& frame,int timeout_ms,std::string& error){
+  error.clear();if(!duplication_) {error="DXGI duplication is not initialized";return CaptureResult::recoverable_error;}
   DXGI_OUTDUPL_FRAME_INFO info{}; Microsoft::WRL::ComPtr<IDXGIResource> resource;
   const HRESULT acquired=duplication_->AcquireNextFrame(timeout_ms,&info,&resource);
-  if(acquired==DXGI_ERROR_WAIT_TIMEOUT) return false;
-  if(FAILED(acquired)){error="AcquireNextFrame failed: "+std::to_string(static_cast<unsigned long>(acquired));return false;}
+  if(acquired==DXGI_ERROR_WAIT_TIMEOUT)return CaptureResult::timeout;
+  if(acquired==DXGI_ERROR_ACCESS_LOST||acquired==DXGI_ERROR_DEVICE_REMOVED||acquired==DXGI_ERROR_DEVICE_RESET||acquired==DXGI_ERROR_SESSION_DISCONNECTED){error="recoverable AcquireNextFrame failure: "+std::to_string(static_cast<unsigned long>(acquired));return CaptureResult::recoverable_error;}
+  if(FAILED(acquired)){error="AcquireNextFrame failed: "+std::to_string(static_cast<unsigned long>(acquired));return CaptureResult::fatal_error;}
   Microsoft::WRL::ComPtr<ID3D11Texture2D> desktop;
-  if(FAILED(resource.As(&desktop))){duplication_->ReleaseFrame();error="desktop resource conversion failed";return false;}
+  if(FAILED(resource.As(&desktop))){duplication_->ReleaseFrame();error="desktop resource conversion failed";return CaptureResult::recoverable_error;}
   D3D11_BOX box{static_cast<UINT>(source_x_),static_cast<UINT>(source_y_),0,static_cast<UINT>(source_x_+width_),static_cast<UINT>(source_y_+height_),1};
   context_->CopySubresourceRegion(staging_.Get(),0,0,0,0,desktop.Get(),0,&box);
   D3D11_MAPPED_SUBRESOURCE mapped{};
-  if(FAILED(context_->Map(staging_.Get(),0,D3D11_MAP_READ,0,&mapped))){duplication_->ReleaseFrame();error="staging texture map failed";return false;}
+  if(FAILED(context_->Map(staging_.Get(),0,D3D11_MAP_READ,0,&mapped))){duplication_->ReleaseFrame();error="staging texture map failed";return CaptureResult::recoverable_error;}
   frame.width=width_; frame.height=height_; frame.bgra.resize(static_cast<size_t>(width_)*height_*4);
   for(int row=0;row<height_;++row) std::memcpy(frame.bgra.data()+static_cast<size_t>(row)*width_*4,static_cast<const std::uint8_t*>(mapped.pData)+static_cast<size_t>(row)*mapped.RowPitch,static_cast<size_t>(width_)*4);
-  context_->Unmap(staging_.Get(),0); duplication_->ReleaseFrame(); return true;
+  context_->Unmap(staging_.Get(),0);duplication_->ReleaseFrame();return CaptureResult::frame;
 }
 }
