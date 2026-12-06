@@ -29,11 +29,10 @@ void DxgiCapture::initialize(){
   Microsoft::WRL::ComPtr<IDXGIOutput1> output1; if(FAILED(selected_output.As(&output1))) throw std::runtime_error("IDXGIOutput1 unavailable");
   if(FAILED(output1->DuplicateOutput(device_.Get(),&duplication_))) throw std::runtime_error("DuplicateOutput failed");
   DXGI_OUTPUT_DESC output_desc{}; selected_output->GetDesc(&output_desc);
-  const int desktop_width=output_desc.DesktopCoordinates.right-output_desc.DesktopCoordinates.left;
-  const int desktop_height=output_desc.DesktopCoordinates.bottom-output_desc.DesktopCoordinates.top;
-  width_=std::clamp(requested_width_,1,desktop_width); height_=std::clamp(requested_height_,1,desktop_height);
-  source_x_=(desktop_width-width_)/2; source_y_=(desktop_height-height_)/2;
-  DXGI_ADAPTER_DESC1 adapter_desc{};selected_adapter->GetDesc1(&adapter_desc);std::ostringstream description;description<<"adapter="<<utf8(adapter_desc.Description)<<" output="<<utf8(output_desc.DeviceName)<<" desktop="<<output_desc.DesktopCoordinates.left<<','<<output_desc.DesktopCoordinates.top<<' '<<desktop_width<<'x'<<desktop_height<<" capture="<<output_desc.DesktopCoordinates.left+source_x_<<','<<output_desc.DesktopCoordinates.top+source_y_<<' '<<width_<<'x'<<height_;description_=description.str();
+  desktop_left_=output_desc.DesktopCoordinates.left;desktop_top_=output_desc.DesktopCoordinates.top;desktop_width_=output_desc.DesktopCoordinates.right-desktop_left_;desktop_height_=output_desc.DesktopCoordinates.bottom-desktop_top_;
+  width_=std::clamp(requested_width_,1,desktop_width_); height_=std::clamp(requested_height_,1,desktop_height_);
+  source_x_=(desktop_width_-width_)/2; source_y_=(desktop_height_-height_)/2;
+  DXGI_ADAPTER_DESC1 adapter_desc{};selected_adapter->GetDesc1(&adapter_desc);std::ostringstream description;description<<"adapter="<<utf8(adapter_desc.Description)<<" output="<<utf8(output_desc.DeviceName)<<" desktop="<<desktop_left_<<','<<desktop_top_<<' '<<desktop_width_<<'x'<<desktop_height_<<" capture="<<capture_left()<<','<<desktop_top_+source_y_<<' '<<width_<<'x'<<height_;description_=description.str();
   D3D11_TEXTURE2D_DESC desc{}; desc.Width=width_; desc.Height=height_; desc.MipLevels=1; desc.ArraySize=1; desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM; desc.SampleDesc.Count=1; desc.Usage=D3D11_USAGE_STAGING; desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
   if(FAILED(device_->CreateTexture2D(&desc,nullptr,&staging_))) throw std::runtime_error("staging texture creation failed");
 }

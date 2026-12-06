@@ -14,6 +14,11 @@ class DxgiCapture {
   CaptureResult grab(Frame& frame, int timeout_ms, std::string& error);
   bool recover(std::string& error) noexcept;
   [[nodiscard]] const std::string& description() const{return description_;}
+  [[nodiscard]] int desktop_left() const{return desktop_left_;}
+  [[nodiscard]] int desktop_top() const{return desktop_top_;}
+  [[nodiscard]] int desktop_right() const{return desktop_left_+desktop_width_;}
+  [[nodiscard]] int capture_left() const{return desktop_left_+source_x_;}
+  [[nodiscard]] int capture_right() const{return capture_left()+width_;}
  private:
   void initialize();
   Microsoft::WRL::ComPtr<ID3D11Device> device_;
@@ -22,6 +27,7 @@ class DxgiCapture {
   Microsoft::WRL::ComPtr<ID3D11Texture2D> staging_;
   std::string description_;
   int output_index_{},requested_width_{},requested_height_{};
+  int desktop_left_{},desktop_top_{},desktop_width_{},desktop_height_{};
   int width_{}, height_{}, source_x_{}, source_y_{};
 };
 }

@@ -35,6 +35,6 @@ The localized panel is compiled as UTF-8. Normal-exit persistence writes only wh
 - Escape-close policy is unit-tested: an Escape press closes only when the panel is foreground, not while the game or another application is foreground.
 - DXGI capture resources expose a reconstruction path for fullscreen/display-mode changes; `--test-capture-recovery` rebuilds them before the smoke run without enabling mouse output.
 - Stability regression on 2026-12-07: the full suite passed, including foreground-only Escape policy and a forced DXGI rebuild followed by successful CUDA capture/inference.
-- Output/preview regression on 2026-12-07: the foreground-process filter was removed, the release build and full suite passed, and a visible 30-frame control-panel run completed with the double-buffered BGRA preview. Real mouse output remained unarmed during automated checks.
+- Output/preview regression on 2026-12-07: the foreground-process filter was removed, the release build and full suite passed, and a visible 30-frame control-panel run completed with the double-buffered BGRA preview. The window uses the selected output and capture bounds to stay beside the capture rectangle instead of feeding its own preview back into DXGI. Real mouse output remained unarmed during automated checks.
 
 The native control panel uses standard Win32 controls. Headless regression tests continue to exercise the same runtime configuration path without opening the window.

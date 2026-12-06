@@ -17,7 +17,7 @@ struct PanelSettings {
 };
 class PreviewWindow {
  public:
-  PreviewWindow(int width,int height,const PanelSettings& initial);
+  PreviewWindow(int width,int height,int window_x,int window_y,const PanelSettings& initial);
   ~PreviewWindow();
   bool pump();
   PanelSettings settings() const;

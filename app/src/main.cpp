@@ -40,7 +40,12 @@ int main(int argc,char** argv){
   const int configured_hotkey=config.get_int("hotkey","key",VK_F8);mrzh::Hotkey hotkey(configured_hotkey==VK_F12?VK_F8:configured_hotkey,false);
   mrzh::MouseOutput mouse_output;mrzh::ToggleLatch emergency_stop;
   mrzh::PanelSettings saved=active;int saved_hotkey=hotkey.key();
-  std::unique_ptr<mrzh::PreviewWindow> preview;if(!headless&&config.get_bool("display","preview",true))preview=std::make_unique<mrzh::PreviewWindow>(width,height,active);
+  std::unique_ptr<mrzh::PreviewWindow> preview;
+  if(!headless&&config.get_bool("display","preview",true)){
+   constexpr int panel_reserve=400,minimum_preview=240,edge_margin=8;const int left_space=capture.capture_left()-capture.desktop_left(),right_space=capture.desktop_right()-capture.capture_right();const bool place_left=left_space>=right_space;const int side_space=place_left?left_space:right_space;
+   const int preview_width=side_space>=panel_reserve+minimum_preview?std::min(width,side_space-panel_reserve):width;const int preview_height=std::max(1,static_cast<int>(std::lround(static_cast<double>(height)*preview_width/width)));const int window_x=place_left?capture.desktop_left()+edge_margin:capture.capture_right()+edge_margin;
+   preview=std::make_unique<mrzh::PreviewWindow>(preview_width,preview_height,window_x,capture.desktop_top()+edge_margin,active);
+  }
   if(preview)preview->set_hotkey_status(hotkey.enabled(),mrzh::Hotkey::name(hotkey.key()),false);
   mouse_output.configure(active.output_scale,active.output_max_step);
   std::cout<<"provider="<<detector.provider()<<" model="<<model.string()<<" output_enabled=false\n"<<"capture="<<capture.description()<<'\n';

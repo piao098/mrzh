@@ -10,11 +10,11 @@ namespace {
 constexpr int kPanelWidth=360,kSaveButton=2001,kResetButton=2002,kClassCombo=2003,kBindButton=2004,kOutputEnable=2005,kFirstSlider=2100;
 std::wstring value_text(const wchar_t* name,double value,int precision){std::wostringstream stream;stream<<name<<L": "<<std::fixed<<std::setprecision(precision)<<value;return stream.str();}
 }
-PreviewWindow::PreviewWindow(int width,int height,const PanelSettings& initial):preview_width_(width),preview_height_(height){
+PreviewWindow::PreviewWindow(int width,int height,int window_x,int window_y,const PanelSettings& initial):preview_width_(width),preview_height_(height){
   INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_BAR_CLASSES};InitCommonControlsEx(&controls);
   const wchar_t* name=L"MrzhControlWindow";WNDCLASSW cls{};cls.lpfnWndProc=window_proc;cls.hInstance=GetModuleHandleW(nullptr);cls.lpszClassName=name;cls.hCursor=LoadCursor(nullptr,IDC_ARROW);cls.hbrBackground=reinterpret_cast<HBRUSH>(COLOR_BTNFACE+1);RegisterClassW(&cls);
   RECT rect{0,0,width+kPanelWidth,std::max(height,920)};AdjustWindowRect(&rect,WS_OVERLAPPEDWINDOW,FALSE);
-  window_=CreateWindowExW(0,name,L"MRZH 辅瞄控制面板",WS_OVERLAPPEDWINDOW|WS_VISIBLE,CW_USEDEFAULT,CW_USEDEFAULT,rect.right-rect.left,rect.bottom-rect.top,nullptr,nullptr,cls.hInstance,this);
+  window_=CreateWindowExW(0,name,L"MRZH 辅瞄控制面板",WS_OVERLAPPEDWINDOW|WS_VISIBLE,window_x,window_y,rect.right-rect.left,rect.bottom-rect.top,nullptr,nullptr,cls.hInstance,this);
   if(!window_)throw std::runtime_error("control window creation failed");
   HDC window_dc=GetDC(window_);frame_dc_=CreateCompatibleDC(window_dc);frame_bitmap_=CreateCompatibleBitmap(window_dc,preview_width_,preview_height_);ReleaseDC(window_,window_dc);
   if(!frame_dc_||!frame_bitmap_){if(frame_bitmap_)DeleteObject(frame_bitmap_);if(frame_dc_)DeleteDC(frame_dc_);frame_bitmap_=nullptr;frame_dc_=nullptr;throw std::runtime_error("preview back buffer creation failed");}
