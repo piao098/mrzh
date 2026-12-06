@@ -14,7 +14,9 @@
 - `Process/Measure noise`：卡尔曼跟踪对运动预测和检测结果的信任程度。
 - `Preferred target`：优先头部、身体或直接选择最近目标。
 
-`Save` 把当前值保存到配置，`Reset tracker` 清空当前跟踪状态。关闭窗口或按 `Esc` 退出。
+程序每次启动时辅瞄都是关闭状态，面板显示红色 `AIM OFF`。默认按 `F8` 可在任何窗口中一键切换，开启后显示绿色 `AIM ON`。关闭时仍继续识别并显示检测框，但卡尔曼预测和 PD 控制值停止更新并归零。
+
+点击 `Bind hotkey` 后，再按一个键盘键或鼠标键即可改绑；鼠标左、右、中键和侧键均支持。按 `Esc` 可取消绑定。点击 `Save` 才会把新按键和当前参数保存到配置；开关状态不会保存。`Reset tracker` 清空当前跟踪状态。关闭窗口或在非绑定状态下按 `Esc` 退出。
 
 ## 一键测试
 
@@ -68,3 +70,4 @@ powershell -ExecutionPolicy Bypass -File scripts\run_cpp.ps1 --frames 300 --head
 - `deadzone`：误差小于该值时输出零。
 - `max_output`：PD 仿真输出上限。
 - `output_enabled=false`：保留为关闭；当前版本没有实际输入输出模块。
+- `[hotkey] key=119`：Windows 虚拟键编号，119 对应 `F8`；通常直接在面板里绑定，不必手改。

@@ -7,3 +7,4 @@
 - Do not add process injection, anti-cheat bypass, concealment, or activation-bypass code.
 - Preserve the supplied model and document any replacement model's tensor layout and class order.
 - Keep the native control panel as the primary user entrypoint; live algorithm parameters must be safe to update per frame and persist only when the user clicks Save.
+- Keep aim control OFF on every launch. A rebound global hotkey may be persisted on Save, but the ON/OFF state must never be persisted.

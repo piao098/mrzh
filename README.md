@@ -8,6 +8,7 @@ Independent detection and tracking project built around `models/mrzh-fix.onnx`.
 No mouse movement is emitted. Controller output is displayed and logged for measured tuning.
 
 Double-click `MRZH.exe` to open the native preview and control panel directly.
+Aim simulation starts OFF. Press `F8` to toggle it globally, or use `Bind hotkey` in the panel to assign a keyboard or mouse button. Click `Save` to persist the binding.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/bootstrap.ps1

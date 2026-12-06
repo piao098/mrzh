@@ -37,4 +37,6 @@ The native application uses DXGI Desktop Duplication, preprocesses without OpenC
 
 The preview and control panel share one native window. Confidence, NMS overlap threshold, target preference, Kalman noise, and PD values are read every frame and take effect immediately. Model path, CUDA provider, output selection, and capture dimensions remain startup settings because changing those requires rebuilding capture or inference resources.
 
+A global hotkey controls a rising-edge toggle latch, so holding the key cannot repeatedly switch state. The runtime starts with aim control OFF on every launch. Detection and target selection continue while OFF, but Kalman and PD updates are skipped and their outputs remain zero. Keyboard keys and standard mouse buttons can be rebound from the panel; only the selected virtual-key code is saved.
+
 Any real actuator or standard Windows input must be a separate interface with explicit enablement, rate limits, emergency stop, and authorization checks. It is not part of this version.

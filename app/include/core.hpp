@@ -37,4 +37,14 @@ class KalmanTracker {
   std::array<std::array<double, 4>, 4> covariance_{};
   double process_noise_, measurement_noise_;
 };
+
+class ToggleLatch {
+ public:
+  explicit ToggleLatch(bool enabled=false):enabled_(enabled){}
+  bool update(bool key_down);
+  [[nodiscard]] bool enabled() const{return enabled_;}
+  void set_enabled(bool enabled){enabled_=enabled;previous_down_=false;}
+ private:
+  bool enabled_{false},previous_down_{false};
+};
 }

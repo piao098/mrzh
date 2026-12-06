@@ -83,4 +83,5 @@ std::array<float,2> KalmanTracker::update(float mx, float my, float dt_value) {
   for(int i=0;i<4;++i) for(int j=0;j<4;++j) covariance_[i][j]=old[i][j]-gain[i][0]*old[0][j]-gain[i][1]*old[1][j];
   return {static_cast<float>(state_[0]), static_cast<float>(state_[1])};
 }
+bool ToggleLatch::update(bool key_down){const bool changed=key_down&&!previous_down_;if(changed)enabled_=!enabled_;previous_down_=key_down;return changed;}
 }

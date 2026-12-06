@@ -17,7 +17,7 @@ if(NOT EXISTS "${ORT_INCLUDE}/onnxruntime_cxx_api.h" OR NOT EXISTS "${ORT_NATIVE
   message(FATAL_ERROR "ONNX Runtime missing. Run scripts/bootstrap.ps1")
 endif()
 
-add_executable(mrzh_live app/src/main.cpp app/src/dxgi_capture.cpp app/src/ort_detector.cpp app/src/preview.cpp)
+add_executable(mrzh_live app/src/main.cpp app/src/dxgi_capture.cpp app/src/hotkey.cpp app/src/ort_detector.cpp app/src/preview.cpp)
 target_include_directories(mrzh_live PRIVATE app/include "${ORT_INCLUDE}")
 target_link_libraries(mrzh_live PRIVATE mrzh_core "${ORT_NATIVE}/onnxruntime.lib" d3d11 dxgi user32 gdi32 comctl32)
 target_compile_definitions(mrzh_live PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
