@@ -26,5 +26,9 @@ The localized panel is compiled as UTF-8. Normal-exit persistence writes only wh
 - Chinese control-panel build and 5-frame visible startup: passed; closing with unchanged values left `configs/default.ini` byte-for-byte unchanged.
 - Root `MRZH.exe` launcher: successfully started the native runtime; the smoke-test process was then closed.
 - Current desktop sample: zero detections, so positive-scene accuracy remains unverified.
+- DPI-aware DXGI diagnosis: selected `NVIDIA GeForce RTX 4060 Laptop GPU` / `\\.\DISPLAY1`, reported the physical desktop as `2560x1440`, and captured the expected centered region `960,400 640x640`. Before the DPI fix the same path reported `2048x1152` and an offset region `704,256 640x640` under 125% Windows scaling.
+- Exported `runs/dxgi_fixed.bmp`: decoded as `640x640`, mean pixel value `178.62`, standard deviation `44.43`; this confirms a non-black, varying image reached inference.
+- Exported-frame inference: CUDA completed in 3.73 ms with zero detections on the current desktop image. A representative in-game target frame is still required to validate model suitability.
+- Enable notification: the OFF-to-ON hotkey path calls `MessageBeep(MB_OK)` once. Compilation covers the call path; audible output remains a manual check because automated tests do not synthesize user input or control the desktop UI.
 
 The native control panel uses standard Win32 controls. Headless regression tests continue to exercise the same runtime configuration path without opening the window.

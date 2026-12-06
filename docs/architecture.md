@@ -39,4 +39,6 @@ The preview and control panel share one native window. Confidence, NMS overlap t
 
 A global hotkey controls a rising-edge toggle latch, so holding the key cannot repeatedly switch state. The runtime starts with aim control OFF on every launch. Detection and target selection continue while OFF, but Kalman and PD updates are skipped and their outputs remain zero. Keyboard keys and standard mouse buttons can be rebound from the panel; only the selected virtual-key code is saved.
 
+Switching from OFF to ON requests one Windows system beep. The process enables per-monitor DPI awareness before DXGI initialization so display scaling cannot shift the requested center region. Startup diagnostics report the selected DXGI adapter, display, desktop bounds, and capture region. The optional `--dump-frame` argument writes the first captured BGRA frame as a BMP for input-path diagnosis.
+
 Any real actuator or standard Windows input must be a separate interface with explicit enablement, rate limits, emergency stop, and authorization checks. It is not part of this version.
