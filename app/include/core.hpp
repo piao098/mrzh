@@ -26,6 +26,32 @@ class PDController {
   std::optional<float> previous_error_;
 };
 
+class ResponseController {
+ public:
+  ResponseController(float response_ms,float pixels_per_count,float adaptation,float max_output,float deadzone,float output_scale);
+  float step(float error,float dt,int previous_applied_count);
+  void configure(float response_ms,float pixels_per_count,float adaptation,float max_output,float deadzone,float output_scale);
+  void reset();
+  [[nodiscard]] float estimated_pixels_per_count() const{return estimated_pixels_per_count_;}
+ private:
+  struct PendingCount { float count{},age{}; };
+  float response_ms_,configured_pixels_per_count_,adaptation_,max_output_,deadzone_,output_scale_;
+  float estimated_pixels_per_count_;
+  std::optional<float> previous_error_;
+  std::vector<PendingCount> pending_counts_;
+  bool calibrated_{false};
+};
+
+class TargetLock {
+ public:
+  std::optional<Detection> select(const std::vector<Detection>& detections,float center_x,float center_y,int preferred_class,bool enabled,float radius,int lost_tolerance=3);
+  void reset();
+  [[nodiscard]] bool locked() const{return locked_target_.has_value();}
+ private:
+  std::optional<Detection> locked_target_;
+  int lost_frames_{0};
+};
+
 class KalmanTracker {
  public:
   KalmanTracker(float process_noise, float measurement_noise);

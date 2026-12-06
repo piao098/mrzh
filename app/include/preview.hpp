@@ -9,11 +9,13 @@
 namespace mrzh {
 struct PanelSettings {
   float confidence{0.45F},iou{0.45F};
-  float kp_x{0.37F},kd_x{0.50F},kp_y{0.28F},kd_y{0.50F};
-  float max_output{80.0F},deadzone{1.5F};
+  float response_ms{15.0F},pixels_per_count_x{0.50F},pixels_per_count_y{0.50F},adaptation{0.50F};
+  float max_output{400.0F},deadzone{1.5F};
   float process_noise{18.0F},measurement_noise{12.0F};
-  float output_scale{0.15F},output_max_step{12.0F};
+  float output_scale{1.0F},output_max_step{160.0F};
   int preferred_class{0};
+  float lock_radius{200.0F};
+  bool single_target_lock{true};
   bool overlay_enabled{true};
 };
 class PreviewWindow {
@@ -37,12 +39,14 @@ class PreviewWindow {
   HWND create_slider(int id,const wchar_t* name,int minimum,int maximum,int value,int y);
   void update_labels();
   void paint(HDC dc);
-  HWND window_{},confidence_{},iou_{},kp_x_{},kd_x_{},kp_y_{},kd_y_{},max_output_{},deadzone_{},process_noise_{},measurement_noise_{},output_scale_{},output_max_step_{},class_combo_{},status_{},hotkey_label_{},bind_button_{},output_enable_{},output_status_{},overlay_enable_{};
+  HWND window_{},confidence_{},iou_{},response_ms_{},pixels_per_count_x_{},pixels_per_count_y_{},adaptation_{},max_output_{},deadzone_{},process_noise_{},measurement_noise_{},output_scale_{},output_max_step_{},class_combo_{},status_{},hotkey_label_{},bind_button_{},output_enable_{},output_status_{},overlay_enable_{};
   HFONT status_font_{};
   HDC frame_dc_{};
   HBITMAP frame_bitmap_{};
   HGDIOBJ frame_old_bitmap_{};
   int preview_width_{},preview_height_{};
+  float lock_radius_{200.0F};
+  bool single_target_lock_{true};
   Frame frame_; std::vector<Detection> detections_; std::optional<Detection> target_; std::optional<std::array<float,2>> predicted_;
   float control_x_{},control_y_{}; double inference_ms_{}; std::string provider_;
   bool open_{true},save_request_{false},reset_request_{false},bind_request_{false},aim_enabled_{false},binding_{false},escape_release_required_{false},output_warning_{false};

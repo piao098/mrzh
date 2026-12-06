@@ -37,8 +37,8 @@ void OverlayWindow::reposition(int x,int y,int width,int height){
   if(window_)SetWindowPos(window_,HWND_TOPMOST,x,y,width_,height_,SWP_NOACTIVATE|(enabled_?SWP_SHOWWINDOW:0));
 }
 
-void OverlayWindow::update(const std::vector<Detection>& detections,const std::optional<Detection>& target,const std::optional<std::array<float,2>>& predicted,bool aim_enabled,float control_x,float control_y,double inference_ms){
-  detections_=detections;target_=target;predicted_=predicted;aim_enabled_=aim_enabled;control_x_=control_x;control_y_=control_y;inference_ms_=inference_ms;
+void OverlayWindow::update(const std::vector<Detection>& detections,const std::optional<Detection>& target,const std::optional<std::array<float,2>>& predicted,bool aim_enabled,float control_x,float control_y,float response_x,float response_y,int sent_x,int sent_y,double inference_ms){
+  detections_=detections;target_=target;predicted_=predicted;aim_enabled_=aim_enabled;control_x_=control_x;control_y_=control_y;response_x_=response_x;response_y_=response_y;sent_x_=sent_x;sent_y_=sent_y;inference_ms_=inference_ms;
   if(enabled_&&window_)InvalidateRect(window_,nullptr,TRUE);
 }
 
@@ -64,5 +64,6 @@ void OverlayWindow::paint(HDC dc){
   if(predicted_){HPEN pen=CreatePen(PS_SOLID,2,RGB(255,0,255));auto old_pen=SelectObject(dc,pen);const int x=static_cast<int>(std::lround((*predicted_)[0])),y=static_cast<int>(std::lround((*predicted_)[1]));MoveToEx(dc,x-7,y,nullptr);LineTo(dc,x+8,y);MoveToEx(dc,x,y-7,nullptr);LineTo(dc,x,y+8);SelectObject(dc,old_pen);DeleteObject(pen);}
   SelectObject(dc,old_brush);
   std::wostringstream status;status<<(aim_enabled_?L"辅瞄：开  ":L"辅瞄：关  ")<<L"目标："<<detections_.size()<<L"  控制："<<std::fixed<<std::setprecision(1)<<control_x_<<L", "<<control_y_<<L"  推理："<<inference_ms_<<L" ms";const std::wstring line=status.str();SetTextColor(dc,aim_enabled_?RGB(0,255,0):RGB(255,200,0));TextOutW(dc,8,8,line.c_str(),static_cast<int>(line.size()));
+  std::wostringstream telemetry;telemetry<<L"游戏响应估计："<<std::fixed<<std::setprecision(2)<<response_x_<<L", "<<response_y_<<L" 像素/单位  实际发送："<<sent_x_<<L", "<<sent_y_;const std::wstring telemetry_line=telemetry.str();SetTextColor(dc,RGB(255,255,255));TextOutW(dc,8,27,telemetry_line.c_str(),static_cast<int>(telemetry_line.size()));
 }
 }

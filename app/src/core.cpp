@@ -1,6 +1,7 @@
 #include "core.hpp"
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace mrzh {
 float iou(const Detection& a, const Detection& b) {
@@ -53,6 +54,56 @@ float PDController::step(float error, float dt) {
 }
 void PDController::configure(float kp,float kd,float max_output,float deadzone){kp_=kp;kd_=kd;max_output_=max_output;deadzone_=deadzone;}
 void PDController::reset(){previous_error_.reset();}
+
+ResponseController::ResponseController(float response_ms,float pixels_per_count,float adaptation,float max_output,float deadzone,float output_scale)
+  :response_ms_(response_ms),configured_pixels_per_count_(pixels_per_count),adaptation_(adaptation),max_output_(max_output),deadzone_(deadzone),output_scale_(output_scale),estimated_pixels_per_count_(pixels_per_count){}
+void ResponseController::configure(float response_ms,float pixels_per_count,float adaptation,float max_output,float deadzone,float output_scale){
+  response_ms_=std::clamp(response_ms,10.0F,200.0F);const float next_pixels_per_count=std::clamp(pixels_per_count,0.05F,8.0F);adaptation_=std::clamp(adaptation,0.0F,1.0F);max_output_=std::max(1.0F,max_output);deadzone_=std::max(0.0F,deadzone);output_scale_=std::clamp(output_scale,0.05F,2.0F);
+  if(!std::isfinite(estimated_pixels_per_count_)||std::abs(next_pixels_per_count-configured_pixels_per_count_)>0.0001F){estimated_pixels_per_count_=next_pixels_per_count;previous_error_.reset();pending_counts_.clear();calibrated_=false;}configured_pixels_per_count_=next_pixels_per_count;
+}
+float ResponseController::step(float error,float dt,int previous_applied_count){
+  dt=std::clamp(dt,0.001F,0.05F);
+  for(auto& pending:pending_counts_)pending.age+=dt;
+  if(std::abs(previous_applied_count)>=3)pending_counts_.push_back({static_cast<float>(previous_applied_count),0.0F});
+  if(previous_error_){
+    const float observed_shift=*previous_error_-error;
+    int best_index=-1;float best_score=std::numeric_limits<float>::max(),best_observed=0;
+    if(std::abs(observed_shift)>=1.0F){
+      for(size_t index=0;index<pending_counts_.size();++index){
+        const auto& pending=pending_counts_[index];if(observed_shift*pending.count<=0)continue;
+        const float observed=observed_shift/pending.count;if(observed<0.05F||observed>8.0F)continue;
+        const float score=std::abs(std::log(observed/std::max(0.05F,estimated_pixels_per_count_)));
+        if(score<best_score){best_score=score;best_index=static_cast<int>(index);best_observed=observed;}
+      }
+    }
+    if(best_index>=0){const float rate=calibrated_?std::min(adaptation_,0.50F):std::min(std::max(adaptation_,0.25F),0.65F);estimated_pixels_per_count_=std::clamp(estimated_pixels_per_count_*(1.0F-rate)+best_observed*rate,0.05F,8.0F);pending_counts_.erase(pending_counts_.begin()+best_index);calibrated_=true;}
+  }
+  pending_counts_.erase(std::remove_if(pending_counts_.begin(),pending_counts_.end(),[](const PendingCount& value){return value.age>0.05F;}),pending_counts_.end());
+  previous_error_=error;
+  float pending_count=0;for(const auto& pending:pending_counts_)pending_count+=pending.count;
+  const float effective_error=error-pending_count*estimated_pixels_per_count_;
+  if(std::abs(error)<=deadzone_&&std::abs(effective_error)<=deadzone_)return 0;
+  const float response_seconds=std::max(0.01F,response_ms_*0.001F);
+  const float base_fraction=1.0F-std::exp(-5.3F*dt/response_seconds);
+  const float frame_fraction=std::clamp(base_fraction*output_scale_,0.01F,1.0F);
+  float raw_count=effective_error*frame_fraction/std::max(0.05F,estimated_pixels_per_count_);
+  if(!calibrated_){const float pending_pixels=std::abs(pending_count*estimated_pixels_per_count_);const float allowed_pending_pixels=std::max(4.0F,std::abs(error)*0.25F);const float available_pixels=std::max(0.0F,allowed_pending_pixels-pending_pixels);const float available_count=available_pixels/std::max(0.05F,estimated_pixels_per_count_);raw_count=std::clamp(raw_count,-available_count,available_count);}
+  return std::clamp(raw_count,-max_output_,max_output_);
+}
+void ResponseController::reset(){previous_error_.reset();pending_counts_.clear();}
+
+std::optional<Detection> TargetLock::select(const std::vector<Detection>& detections,float center_x,float center_y,int preferred_class,bool enabled,float radius,int lost_tolerance){
+  if(!enabled){reset();return select_target(detections,center_x,center_y,preferred_class);}
+  if(locked_target_){
+    const Detection* best=nullptr;float best_distance=0;const float radius_squared=radius*radius;
+    for(const auto& item:detections){if(item.class_id!=locked_target_->class_id)continue;const float dx=item.center_x()-locked_target_->center_x(),dy=item.center_y()-locked_target_->center_y(),distance=dx*dx+dy*dy;if(distance>radius_squared)continue;if(!best||distance<best_distance){best=&item;best_distance=distance;}}
+    if(best){locked_target_=*best;lost_frames_=0;return locked_target_;}
+    if(++lost_frames_<=std::max(0,lost_tolerance))return std::nullopt;
+    reset();
+  }
+  auto selected=select_target(detections,center_x,center_y,preferred_class);if(selected){locked_target_=selected;lost_frames_=0;}return selected;
+}
+void TargetLock::reset(){locked_target_.reset();lost_frames_=0;}
 
 KalmanTracker::KalmanTracker(float process_noise, float measurement_noise)
   : process_noise_(process_noise), measurement_noise_(measurement_noise) {

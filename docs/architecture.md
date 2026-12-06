@@ -13,12 +13,14 @@ Image/video or DXGI desktop region
   -> YOLOv8 decode and non-maximum suppression
   -> preferred/nearest target selection
   -> constant-velocity Kalman filter
-  -> time-based X/Y PD controller
+  -> target lock and response-time X/Y controller
   -> preview and console metrics
   -> optional guarded relative mouse movement
 ```
 
-Non-maximum suppression removes overlapping duplicate boxes. The Kalman filter combines measured positions with velocity. The PD controller uses position error and its rate of change; integral gain remains zero because the inspected reference configuration is effectively PD.
+Non-maximum suppression removes overlapping duplicate boxes. `TargetLock` keeps the same-class detection nearest the previous target within a configurable radius and tolerates three missing frames before reacquisition. The Kalman filter remains available for display prediction, while control closes the loop on the current measured target position to avoid prediction lag during a fast turn.
+
+The response controller does not use a fixed Kp/Kd pair. For a frame interval `dt` and requested arrival time `T`, it computes `f = 1 - exp(-5.3 * dt / T)`, then requests `error * f` pixels of camera movement. It converts pixels to relative mouse counts using the configured pixels-per-count estimate. Recently sent counts are tracked as in-flight movement; they are subtracted from the next command until the corresponding screen shift is observed. The observed ratio `(previous_error - current_error) / sent_counts` updates the estimate with an exponential average, which prevents the first frame's unknown game sensitivity from causing a repeated overshoot.
 
 ## Model contract
 
@@ -36,7 +38,7 @@ Python is the reference implementation for image, video, and desktop experiments
 
 The native application uses DXGI Desktop Duplication, preprocesses without OpenCV, runs ONNX Runtime CUDA when available, falls back to CPU, and provides a Win32 preview. It is independent of Python and OBS.
 
-The preview and control panel share one native window. Confidence, NMS overlap threshold, target preference, Kalman noise, PD values, mouse scale, and per-frame mouse limit are read every frame and take effect immediately. Changed panel values and the hotkey are saved after a normal close and restored on the next launch; an explicit save button remains available. Aim state and real-output authorization are deliberately excluded. Model path, CUDA provider, display selection, and capture dimensions remain startup settings because changing those requires rebuilding capture or inference resources.
+The preview and control panel share one native window. Confidence, NMS overlap threshold, target preference, lock radius, Kalman noise, response time, response estimate, adaptation, output scale, and per-frame mouse limit are read every frame and take effect immediately. Changed panel values and the hotkey are saved after a normal close and restored on the next launch; an explicit save button remains available. Aim state and real-output authorization are deliberately excluded. Model path, CUDA provider, display selection, and capture dimensions remain startup settings because changing those requires rebuilding capture or inference resources.
 
 An optional topmost overlay aligns with the centered capture rectangle and draws detection boxes, the selected target, the filtered point, inference time, and controller values over the game. It is a separate transparent, click-through Win32 window and does not inject into or modify the game. The overlay is enabled only when Windows accepts `WDA_EXCLUDEFROMCAPTURE`, preventing the annotations from feeding back into the detector. Borderless fullscreen and windowed modes are supported; exclusive fullscreen may cover ordinary desktop overlays.
 
@@ -46,4 +48,4 @@ Switching from OFF to ON requests the Windows asterisk notification sound. The p
 
 Escape closes the application only while the control panel itself is the foreground window; game-side Escape presses are ignored. Recoverable Desktop Duplication failures caused by fullscreen, resolution, session, or display-mode changes disarm all output, rebuild the DXGI device and duplication resources, and continue. Startup, recovery, normal exit, and fatal errors are appended to `runs/mrzh.log`; fatal visible-mode errors also display a message box.
 
-`MouseOutput` is a separate native interface. It accepts bounded PD values, applies a live scale and a second per-frame movement cap, preserves fractional movement with an accumulator, and emits one relative `SendInput` event. There is no foreground-process allowlist. The panel checkbox is always unchecked at startup and is never persisted. `F12` immediately disables both aim and real output and is reserved from hotkey binding. Headless runs never arm real output.
+`MouseOutput` is a separate native interface. It accepts bounded response-controller counts, applies a per-frame movement cap, preserves fractional movement with an accumulator, and emits one relative `SendInput` event. There is no foreground-process allowlist. The panel checkbox is always unchecked at startup and is never persisted. `F12` immediately disables both aim and real output and is reserved from hotkey binding. Headless runs never arm real output.
