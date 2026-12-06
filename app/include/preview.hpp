@@ -14,7 +14,6 @@ struct PanelSettings {
   float process_noise{18.0F},measurement_noise{12.0F};
   float output_scale{0.15F},output_max_step{12.0F};
   int preferred_class{0};
-  std::wstring allowed_process;
 };
 class PreviewWindow {
  public:
@@ -36,8 +35,11 @@ class PreviewWindow {
   HWND create_slider(int id,const wchar_t* name,int minimum,int maximum,int value,int y);
   void update_labels();
   void paint(HDC dc);
-  HWND window_{},confidence_{},iou_{},kp_x_{},kd_x_{},kp_y_{},kd_y_{},max_output_{},deadzone_{},process_noise_{},measurement_noise_{},output_scale_{},output_max_step_{},class_combo_{},status_{},hotkey_label_{},bind_button_{},output_enable_{},process_edit_{},output_status_{};
+  HWND window_{},confidence_{},iou_{},kp_x_{},kd_x_{},kp_y_{},kd_y_{},max_output_{},deadzone_{},process_noise_{},measurement_noise_{},output_scale_{},output_max_step_{},class_combo_{},status_{},hotkey_label_{},bind_button_{},output_enable_{},output_status_{};
   HFONT status_font_{};
+  HDC frame_dc_{};
+  HBITMAP frame_bitmap_{};
+  HGDIOBJ frame_old_bitmap_{};
   int preview_width_{},preview_height_{};
   Frame frame_; std::vector<Detection> detections_; std::optional<Detection> target_; std::optional<std::array<float,2>> predicted_;
   float control_x_{},control_y_{}; double inference_ms_{}; std::string provider_;

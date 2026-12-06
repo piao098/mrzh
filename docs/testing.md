@@ -29,11 +29,12 @@ The localized panel is compiled as UTF-8. Normal-exit persistence writes only wh
 - DPI-aware DXGI diagnosis: selected `NVIDIA GeForce RTX 4060 Laptop GPU` / `\\.\DISPLAY1`, reported the physical desktop as `2560x1440`, and captured the expected centered region `960,400 640x640`. Before the DPI fix the same path reported `2048x1152` and an offset region `704,256 640x640` under 125% Windows scaling.
 - Exported `runs/dxgi_fixed.bmp`: decoded as `640x640`, mean pixel value `178.62`, standard deviation `44.43`; this confirms a non-black, varying image reached inference.
 - Exported-frame inference: CUDA completed in 3.73 ms with zero detections on the current desktop image. A representative in-game target frame is still required to validate model suitability.
-- Enable notification: the OFF-to-ON hotkey path calls `MessageBeep(MB_OK)` once. Compilation covers the call path; audible output remains a manual check because automated tests do not synthesize user input or control the desktop UI.
+- Enable notification: the OFF-to-ON hotkey path calls `MessageBeep(MB_ICONASTERISK)` once. Compilation covers the call path; audible output remains a manual check because automated tests do not synthesize user input or control the desktop UI.
 - Guarded mouse-output build: passed. The native test verifies scale, fractional accumulation, and per-frame limiting without calling `SendInput`.
-- Automated runs keep the panel absent and real output unarmed. Foreground-process matching, manual checkbox authorization, actual cursor response, and `F12` emergency behavior require a short supervised manual test.
+- Automated runs keep the panel absent and real output unarmed. Manual checkbox authorization, actual cursor response, and `F12` emergency behavior require a short supervised manual test. Foreground-process filtering was intentionally removed.
 - Escape-close policy is unit-tested: an Escape press closes only when the panel is foreground, not while the game or another application is foreground.
 - DXGI capture resources expose a reconstruction path for fullscreen/display-mode changes; `--test-capture-recovery` rebuilds them before the smoke run without enabling mouse output.
 - Stability regression on 2026-12-07: the full suite passed, including foreground-only Escape policy and a forced DXGI rebuild followed by successful CUDA capture/inference.
+- Output/preview regression on 2026-12-07: the foreground-process filter was removed, the release build and full suite passed, and a visible 30-frame control-panel run completed with the double-buffered BGRA preview. Real mouse output remained unarmed during automated checks.
 
 The native control panel uses standard Win32 controls. Headless regression tests continue to exercise the same runtime configuration path without opening the window.
