@@ -1,4 +1,5 @@
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <iostream>
 #include <memory>
@@ -13,6 +14,7 @@
 namespace {
 mrzh::PanelSettings load_panel(const mrzh::Config& config){mrzh::PanelSettings value;value.confidence=config.get_float("model","confidence",0.45F);value.iou=config.get_float("model","iou",0.45F);value.kp_x=config.get_float("control","kp_x",0.37F);value.kd_x=config.get_float("control","kd_x",0.5F);value.kp_y=config.get_float("control","kp_y",0.28F);value.kd_y=config.get_float("control","kd_y",0.5F);value.max_output=config.get_float("control","max_output",80);value.deadzone=config.get_float("control","deadzone",1.5F);value.process_noise=config.get_float("tracking","process_noise",18);value.measurement_noise=config.get_float("tracking","measurement_noise",12);const auto preferred=config.get("target","preferred_class","head");value.preferred_class=preferred=="body"?1:(preferred=="nearest"?-1:0);return value;}
 void save_panel(mrzh::Config& config,const mrzh::PanelSettings& value,int hotkey,const std::string& path){config.set("model","confidence",std::to_string(value.confidence));config.set("model","iou",std::to_string(value.iou));config.set("control","kp_x",std::to_string(value.kp_x));config.set("control","kd_x",std::to_string(value.kd_x));config.set("control","kp_y",std::to_string(value.kp_y));config.set("control","kd_y",std::to_string(value.kd_y));config.set("control","max_output",std::to_string(value.max_output));config.set("control","deadzone",std::to_string(value.deadzone));config.set("tracking","process_noise",std::to_string(value.process_noise));config.set("tracking","measurement_noise",std::to_string(value.measurement_noise));config.set("target","preferred_class",value.preferred_class==1?"body":(value.preferred_class<0?"nearest":"head"));config.set("hotkey","key",std::to_string(hotkey));config.save(path);}
+bool same_panel(const mrzh::PanelSettings& a,const mrzh::PanelSettings& b){const auto same=[](float x,float y){return std::abs(x-y)<0.0001F;};return same(a.confidence,b.confidence)&&same(a.iou,b.iou)&&same(a.kp_x,b.kp_x)&&same(a.kd_x,b.kd_x)&&same(a.kp_y,b.kp_y)&&same(a.kd_y,b.kd_y)&&same(a.max_output,b.max_output)&&same(a.deadzone,b.deadzone)&&same(a.process_noise,b.process_noise)&&same(a.measurement_noise,b.measurement_noise)&&a.preferred_class==b.preferred_class;}
 }
 int main(int argc,char** argv){
  try{
@@ -26,6 +28,7 @@ int main(int argc,char** argv){
   mrzh::PDController controller_x(active.kp_x,active.kd_x,active.max_output,active.deadzone),controller_y(active.kp_y,active.kd_y,active.max_output,active.deadzone);
   mrzh::KalmanTracker tracker(active.process_noise,active.measurement_noise);
   mrzh::Hotkey hotkey(config.get_int("hotkey","key",VK_F8),false);
+  mrzh::PanelSettings saved=active;int saved_hotkey=hotkey.key();
   std::unique_ptr<mrzh::PreviewWindow> preview;if(!headless&&config.get_bool("display","preview",true))preview=std::make_unique<mrzh::PreviewWindow>(width,height,active);
   if(preview)preview->set_hotkey_status(hotkey.enabled(),mrzh::Hotkey::name(hotkey.key()),false);
   std::cout<<"provider="<<detector.provider()<<" model="<<model.string()<<" output_enabled=false\n";
@@ -34,7 +37,7 @@ int main(int argc,char** argv){
    if(preview&&!preview->pump())break;
    if(preview&&preview->consume_bind_request())hotkey.begin_capture();
    if(hotkey.capturing())hotkey.poll_capture();else if(hotkey.poll_toggle()){tracker.reset();controller_x.reset();controller_y.reset();}
-   if(preview){preview->set_hotkey_status(hotkey.enabled(),mrzh::Hotkey::name(hotkey.key()),hotkey.capturing());active=preview->settings();detector.set_thresholds(active.confidence,active.iou);controller_x.configure(active.kp_x,active.kd_x,active.max_output,active.deadzone);controller_y.configure(active.kp_y,active.kd_y,active.max_output,active.deadzone);tracker.configure(active.process_noise,active.measurement_noise);if(preview->consume_reset_request()){tracker.reset();controller_x.reset();controller_y.reset();}if(preview->consume_save_request())save_panel(config,active,hotkey.key(),config_path);}
+   if(preview){preview->set_hotkey_status(hotkey.enabled(),mrzh::Hotkey::name(hotkey.key()),hotkey.capturing());active=preview->settings();detector.set_thresholds(active.confidence,active.iou);controller_x.configure(active.kp_x,active.kd_x,active.max_output,active.deadzone);controller_y.configure(active.kp_y,active.kd_y,active.max_output,active.deadzone);tracker.configure(active.process_noise,active.measurement_noise);if(preview->consume_reset_request()){tracker.reset();controller_x.reset();controller_y.reset();}if(preview->consume_save_request()){save_panel(config,active,hotkey.key(),config_path);saved=active;saved_hotkey=hotkey.key();}}
    mrzh::Frame frame;std::string error;if(!capture.grab(frame,config.get_int("capture","timeout_ms",100),error)){if(!error.empty())throw std::runtime_error(error);continue;}
    const auto now=std::chrono::steady_clock::now();const float dt=std::chrono::duration<float>(now-previous).count();previous=now;double inference_ms=0;auto detections=detector.infer(frame,inference_ms);
    auto target=mrzh::select_target(detections,frame.width*0.5F,frame.height*0.5F,active.preferred_class);std::optional<std::array<float,2>> predicted;float control_x=0,control_y=0;
@@ -42,6 +45,7 @@ int main(int argc,char** argv){
    ++frames;const int print_every=config.get_int("display","print_every",30);if(frames==1||frames%print_every==0)std::cout<<"frame="<<frames<<" aim="<<(hotkey.enabled()?"on":"off")<<" detections="<<detections.size()<<" inference_ms="<<inference_ms<<" control="<<control_x<<','<<control_y<<'\n';
    if(preview)preview->update(frame,detections,target,predicted,control_x,control_y,inference_ms,detector.provider());
   }
+  if(preview){active=preview->settings();if(!same_panel(active,saved)||hotkey.key()!=saved_hotkey)save_panel(config,active,hotkey.key(),config_path);}
   std::cout<<"completed_frames="<<frames<<'\n';return 0;
  }catch(const std::exception& e){std::cerr<<"fatal: "<<e.what()<<'\n';return 1;}
 }

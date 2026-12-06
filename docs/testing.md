@@ -10,6 +10,8 @@ Checks include Python unit tests, real ONNX desktop inference, CMake compilation
 
 The native core test also checks that the hotkey toggle changes only on a press edge and that the configured key is preserved through configuration save/load. Interactive key and mouse binding still requires a brief manual panel check because tests do not control the desktop UI.
 
+The localized panel is compiled as UTF-8. Normal-exit persistence writes only when panel values or the hotkey differ from the last saved state, avoiding unnecessary configuration rewrites.
+
 ## Validated on 2026-12-07
 
 - Python core tests: 4/4 passed.
@@ -20,7 +22,8 @@ The native core test also checks that the hotkey toggle changes only on a press 
 - C++ provider: CUDA on RTX 4060 Laptop GPU.
 - C++ frame 30 inference: 14.16 ms.
 - DXGI capture: 30 consecutive frames completed.
-- Updated control panel: 5-frame visible startup completed with `AIM OFF` and zero PD output.
+- Updated control panel: 5-frame visible startup completed with `辅瞄：关` and zero PD output.
+- Chinese control-panel build and 5-frame visible startup: passed; closing with unchanged values left `configs/default.ini` byte-for-byte unchanged.
 - Root `MRZH.exe` launcher: successfully started the native runtime; the smoke-test process was then closed.
 - Current desktop sample: zero detections, so positive-scene accuracy remains unverified.
 

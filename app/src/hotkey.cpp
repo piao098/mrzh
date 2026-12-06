@@ -28,8 +28,8 @@ std::optional<int> Hotkey::poll_capture(){
   return std::nullopt;
 }
 std::wstring Hotkey::name(int key){
-  if(key==VK_LBUTTON)return L"Mouse Left";if(key==VK_RBUTTON)return L"Mouse Right";if(key==VK_MBUTTON)return L"Mouse Middle";if(key==VK_XBUTTON1)return L"Mouse Side 1";if(key==VK_XBUTTON2)return L"Mouse Side 2";
+  if(key==VK_LBUTTON)return L"鼠标左键";if(key==VK_RBUTTON)return L"鼠标右键";if(key==VK_MBUTTON)return L"鼠标中键";if(key==VK_XBUTTON1)return L"鼠标侧键 1";if(key==VK_XBUTTON2)return L"鼠标侧键 2";
   const UINT scan=MapVirtualKeyW(static_cast<UINT>(key),MAPVK_VK_TO_VSC);LONG parameter=static_cast<LONG>(scan<<16);if(key==VK_LEFT||key==VK_UP||key==VK_RIGHT||key==VK_DOWN||key==VK_INSERT||key==VK_DELETE||key==VK_HOME||key==VK_END||key==VK_PRIOR||key==VK_NEXT||key==VK_DIVIDE||key==VK_NUMLOCK)parameter|=1<<24;
-  std::array<wchar_t,64> buffer{};if(GetKeyNameTextW(parameter,buffer.data(),static_cast<int>(buffer.size()))>0)return buffer.data();return L"VK "+std::to_wstring(key);
+  std::array<wchar_t,64> buffer{};if(GetKeyNameTextW(parameter,buffer.data(),static_cast<int>(buffer.size()))>0)return buffer.data();return L"按键编号 "+std::to_wstring(key);
 }
 }

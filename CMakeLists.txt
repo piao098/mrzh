@@ -21,7 +21,7 @@ add_executable(mrzh_live app/src/main.cpp app/src/dxgi_capture.cpp app/src/hotke
 target_include_directories(mrzh_live PRIVATE app/include "${ORT_INCLUDE}")
 target_link_libraries(mrzh_live PRIVATE mrzh_core "${ORT_NATIVE}/onnxruntime.lib" d3d11 dxgi user32 gdi32 comctl32)
 target_compile_definitions(mrzh_live PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
-target_compile_options(mrzh_live PRIVATE /W4 /permissive-)
+target_compile_options(mrzh_live PRIVATE /W4 /permissive- /utf-8)
 file(GLOB ORT_DLLS "${ORT_NATIVE}/*.dll")
 foreach(ORT_DLL IN LISTS ORT_DLLS)
   add_custom_command(TARGET mrzh_live POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different "${ORT_DLL}" "$<TARGET_FILE_DIR:mrzh_live>")

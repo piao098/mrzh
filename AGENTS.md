@@ -6,5 +6,6 @@
 - Store architecture decisions in `docs/architecture.md` and test evidence in `docs/testing.md`.
 - Do not add process injection, anti-cheat bypass, concealment, or activation-bypass code.
 - Preserve the supplied model and document any replacement model's tensor layout and class order.
-- Keep the native control panel as the primary user entrypoint; live algorithm parameters must be safe to update per frame and persist only when the user clicks Save.
-- Keep aim control OFF on every launch. A rebound global hotkey may be persisted on Save, but the ON/OFF state must never be persisted.
+- Keep the native control panel as the primary user entrypoint; live algorithm parameters must be safe to update per frame and persist after a normal close, with an additional manual save button.
+- Keep aim control OFF on every launch. A rebound global hotkey may be persisted on manual save or normal close, but the ON/OFF state must never be persisted.
+- Keep all user-visible control-panel text in Chinese; retain short technical symbols such as Kp and Kd only where they help identify the control term.
