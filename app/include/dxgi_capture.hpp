@@ -18,7 +18,10 @@ class DxgiCapture {
   [[nodiscard]] int desktop_top() const{return desktop_top_;}
   [[nodiscard]] int desktop_right() const{return desktop_left_+desktop_width_;}
   [[nodiscard]] int capture_left() const{return desktop_left_+source_x_;}
+  [[nodiscard]] int capture_top() const{return desktop_top_+source_y_;}
   [[nodiscard]] int capture_right() const{return capture_left()+width_;}
+  [[nodiscard]] int capture_width() const{return width_;}
+  [[nodiscard]] int capture_height() const{return height_;}
  private:
   void initialize();
   Microsoft::WRL::ComPtr<ID3D11Device> device_;

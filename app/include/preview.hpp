@@ -14,6 +14,7 @@ struct PanelSettings {
   float process_noise{18.0F},measurement_noise{12.0F};
   float output_scale{0.15F},output_max_step{12.0F};
   int preferred_class{0};
+  bool overlay_enabled{true};
 };
 class PreviewWindow {
  public:
@@ -28,6 +29,7 @@ class PreviewWindow {
   void set_output_armed(bool enabled);
   void set_hotkey_status(bool enabled,const std::wstring& name,bool binding);
   void set_output_status(const std::wstring& text,bool warning);
+  void set_overlay_available(bool available,const std::wstring& reason=L"");
   [[nodiscard]] const std::wstring& close_reason() const{return close_reason_;}
   void update(const Frame& frame,const std::vector<Detection>& detections,const std::optional<Detection>& target,const std::optional<std::array<float,2>>& predicted,float control_x,float control_y,double inference_ms,const std::string& provider);
  private:
@@ -35,7 +37,7 @@ class PreviewWindow {
   HWND create_slider(int id,const wchar_t* name,int minimum,int maximum,int value,int y);
   void update_labels();
   void paint(HDC dc);
-  HWND window_{},confidence_{},iou_{},kp_x_{},kd_x_{},kp_y_{},kd_y_{},max_output_{},deadzone_{},process_noise_{},measurement_noise_{},output_scale_{},output_max_step_{},class_combo_{},status_{},hotkey_label_{},bind_button_{},output_enable_{},output_status_{};
+  HWND window_{},confidence_{},iou_{},kp_x_{},kd_x_{},kp_y_{},kd_y_{},max_output_{},deadzone_{},process_noise_{},measurement_noise_{},output_scale_{},output_max_step_{},class_combo_{},status_{},hotkey_label_{},bind_button_{},output_enable_{},output_status_{},overlay_enable_{};
   HFONT status_font_{};
   HDC frame_dc_{};
   HBITMAP frame_bitmap_{};
