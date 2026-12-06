@@ -6,7 +6,7 @@ Run:
 powershell -ExecutionPolicy Bypass -File scripts/test_all.ps1
 ```
 
-Checks include Python unit tests, real ONNX desktop inference, CMake compilation, native core tests, and a short native DXGI/inference run. Success proves tensor compatibility and pipeline execution, not scene-specific detection quality; that requires representative labeled footage.
+Checks include Python unit tests, real ONNX desktop inference, CMake compilation, native core tests, relative-motion limit tests, and a short native DXGI/inference run. Success proves tensor compatibility and pipeline execution, not scene-specific detection quality; that requires representative labeled footage.
 
 The native core test also checks that the hotkey toggle changes only on a press edge and that the configured key is preserved through configuration save/load. Interactive key and mouse binding still requires a brief manual panel check because tests do not control the desktop UI.
 
@@ -30,5 +30,7 @@ The localized panel is compiled as UTF-8. Normal-exit persistence writes only wh
 - Exported `runs/dxgi_fixed.bmp`: decoded as `640x640`, mean pixel value `178.62`, standard deviation `44.43`; this confirms a non-black, varying image reached inference.
 - Exported-frame inference: CUDA completed in 3.73 ms with zero detections on the current desktop image. A representative in-game target frame is still required to validate model suitability.
 - Enable notification: the OFF-to-ON hotkey path calls `MessageBeep(MB_OK)` once. Compilation covers the call path; audible output remains a manual check because automated tests do not synthesize user input or control the desktop UI.
+- Guarded mouse-output build: passed. The native test verifies scale, fractional accumulation, and per-frame limiting without calling `SendInput`.
+- Automated runs keep the panel absent and real output unarmed. Foreground-process matching, manual checkbox authorization, actual cursor response, and `F12` emergency behavior require a short supervised manual test.
 
 The native control panel uses standard Win32 controls. Headless regression tests continue to exercise the same runtime configuration path without opening the window.

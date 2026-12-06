@@ -47,4 +47,12 @@ class ToggleLatch {
  private:
   bool enabled_{false},previous_down_{false};
 };
+
+class RelativeMotionAccumulator {
+ public:
+  std::array<int,2> step(float x,float y,float scale,float max_step);
+  void reset();
+ private:
+  float remainder_x_{0},remainder_y_{0};
+};
 }

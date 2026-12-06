@@ -84,4 +84,12 @@ std::array<float,2> KalmanTracker::update(float mx, float my, float dt_value) {
   return {static_cast<float>(state_[0]), static_cast<float>(state_[1])};
 }
 bool ToggleLatch::update(bool key_down){const bool changed=key_down&&!previous_down_;if(changed)enabled_=!enabled_;previous_down_=key_down;return changed;}
+std::array<int,2> RelativeMotionAccumulator::step(float x,float y,float scale,float max_step){
+  const float limit=std::max(0.0F,max_step),gain=std::max(0.0F,scale);
+  remainder_x_+=std::clamp(x*gain,-limit,limit);remainder_y_+=std::clamp(y*gain,-limit,limit);
+  const int move_x=static_cast<int>(remainder_x_),move_y=static_cast<int>(remainder_y_);
+  remainder_x_-=static_cast<float>(move_x);remainder_y_-=static_cast<float>(move_y);
+  return {move_x,move_y};
+}
+void RelativeMotionAccumulator::reset(){remainder_x_=0;remainder_y_=0;}
 }

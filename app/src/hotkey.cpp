@@ -20,7 +20,7 @@ std::optional<int> Hotkey::poll_capture(){
   for(int key=1;key<256;++key){
     if(!down(key))continue;
     capturing_=false;
-    if(key==VK_ESCAPE)return std::nullopt;
+    if(key==VK_ESCAPE||key==VK_F12)return std::nullopt;
     virtual_key_=key;
     suppress_until_release_=true;
     return key;

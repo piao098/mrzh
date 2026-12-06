@@ -12,6 +12,7 @@ class Hotkey {
   [[nodiscard]] bool capturing() const{return capturing_;}
   [[nodiscard]] bool enabled() const{return latch_.enabled();}
   [[nodiscard]] int key() const{return virtual_key_;}
+  void set_enabled(bool enabled){latch_.set_enabled(enabled);}
   static std::wstring name(int virtual_key);
  private:
   static bool down(int virtual_key);

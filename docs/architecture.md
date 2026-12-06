@@ -2,7 +2,7 @@
 
 ## Product boundary
 
-The project detects and tracks targets from user-visible image sources. It excludes process injection, protected-memory access, activation bypass, concealment, and anti-cheat evasion. Control output remains a simulation until accuracy and stability have been measured in an authorized test environment.
+The project detects and tracks targets from user-visible image sources. It excludes process injection, protected-memory access, activation bypass, concealment, and anti-cheat evasion. The optional actuator uses the documented Windows `SendInput` API and is guarded by explicit per-launch authorization, foreground-process matching, rate limits, and an emergency stop.
 
 ## Pipeline
 
@@ -15,6 +15,7 @@ Image/video or DXGI desktop region
   -> constant-velocity Kalman filter
   -> time-based X/Y PD controller
   -> preview and console metrics
+  -> optional guarded relative mouse movement
 ```
 
 Non-maximum suppression removes overlapping duplicate boxes. The Kalman filter combines measured positions with velocity. The PD controller uses position error and its rate of change; integral gain remains zero because the inspected reference configuration is effectively PD.
@@ -35,10 +36,10 @@ Python is the reference implementation for image, video, and desktop experiments
 
 The native application uses DXGI Desktop Duplication, preprocesses without OpenCV, runs ONNX Runtime CUDA when available, falls back to CPU, and provides a Win32 preview. It is independent of Python and OBS.
 
-The preview and control panel share one native window. Confidence, NMS overlap threshold, target preference, Kalman noise, and PD values are read every frame and take effect immediately. Changed panel values and the hotkey are saved after a normal close and restored on the next launch; an explicit save button remains available. The runtime ON/OFF state is deliberately excluded. Model path, CUDA provider, output selection, and capture dimensions remain startup settings because changing those requires rebuilding capture or inference resources.
+The preview and control panel share one native window. Confidence, NMS overlap threshold, target preference, Kalman noise, PD values, mouse scale, per-frame mouse limit, and the allowed foreground process are read every frame and take effect immediately. Changed panel values and the hotkey are saved after a normal close and restored on the next launch; an explicit save button remains available. Aim state and real-output authorization are deliberately excluded. Model path, CUDA provider, display selection, and capture dimensions remain startup settings because changing those requires rebuilding capture or inference resources.
 
 A global hotkey controls a rising-edge toggle latch, so holding the key cannot repeatedly switch state. The runtime starts with aim control OFF on every launch. Detection and target selection continue while OFF, but Kalman and PD updates are skipped and their outputs remain zero. Keyboard keys and standard mouse buttons can be rebound from the panel; only the selected virtual-key code is saved.
 
 Switching from OFF to ON requests one Windows system beep. The process enables per-monitor DPI awareness before DXGI initialization so display scaling cannot shift the requested center region. Startup diagnostics report the selected DXGI adapter, display, desktop bounds, and capture region. The optional `--dump-frame` argument writes the first captured BGRA frame as a BMP for input-path diagnosis.
 
-Any real actuator or standard Windows input must be a separate interface with explicit enablement, rate limits, emergency stop, and authorization checks. It is not part of this version.
+`MouseOutput` is a separate native interface. It accepts bounded PD values, applies a live scale and a second per-frame movement cap, preserves fractional movement with an accumulator, verifies the foreground executable name, and then emits one relative `SendInput` event. Empty or mismatched process names block output. The panel checkbox is always unchecked at startup and is never persisted. `F12` immediately disables both aim and real output and is reserved from hotkey binding. Headless runs never arm real output.
