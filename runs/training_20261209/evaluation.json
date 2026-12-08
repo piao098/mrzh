@@ -1,0 +1,30 @@
+{
+  "baseline": {
+    "model": "/root/shared-nvme/mrzh_expand_1000_20261209/models/mrzh-fix.onnx",
+    "output_shape": [
+      1,
+      6,
+      2100
+    ],
+    "human_body_boxes": 24,
+    "body_ap50_approx": 0.8398,
+    "body_precision_at_0.5": 0.8077,
+    "body_recall_at_0.5": 0.875,
+    "negative_images_with_body_at_0.5": 2,
+    "negative_images": 3
+  },
+  "candidate": {
+    "model": "/root/shared-nvme/mrzh_expand_1000_20261209/training_20261209/runs/finetune_fp32/weights/best.onnx",
+    "output_shape": [
+      1,
+      6,
+      2100
+    ],
+    "human_body_boxes": 24,
+    "body_ap50_approx": 0.6303,
+    "body_precision_at_0.5": 0.5312,
+    "body_recall_at_0.5": 0.7083,
+    "negative_images_with_body_at_0.5": 2,
+    "negative_images": 3
+  }
+}
