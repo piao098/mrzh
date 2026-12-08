@@ -17,6 +17,8 @@ import cv2
 import numpy as np
 import onnxruntime as ort
 
+from filter_track_confidence import filter_frames
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from python_test.core import decode_yolov8
@@ -129,12 +131,12 @@ class Detector:
                  "class_id": o.class_id} for o in decode_yolov8(raw, image.shape[:2], 320, .4, .45)]
 
 
-def choose_detection(predicted, detections, gray, reference, class_id):
+def choose_detection(predicted, detections, gray, reference, class_id, min_confidence):
     choices = []
     a = np.asarray(predicted)
     wh = np.maximum(a[2:] - a[:2], 1)
     for detection in detections:
-        if detection["class_id"] != class_id or detection["score"] < .5:
+        if detection["class_id"] != class_id or detection["score"] < min_confidence:
             continue
         b = np.asarray(detection["box"])
         ratios = (b[2:] - b[:2]) / wh
@@ -263,7 +265,8 @@ def make_tracker(gray, box):
     return tracker
 
 
-def track_direction(seed, indices, grays, sampled, detected, reach, direction, decisions):
+def track_direction(seed, indices, grays, sampled, detected, reach, direction, decisions,
+                    min_confidence):
     start = seed["frame_index"]
     box = np.asarray(seed["box"], dtype=np.float32)
     reference = patch(grays[start], box)
@@ -309,7 +312,8 @@ def track_direction(seed, indices, grays, sampled, detected, reach, direction, d
         if index in sampled:
             # The detector may locate a target after local texture drift. It
             # must still agree spatially with the tracked patch.
-            observation = choose_detection(predicted, detected[index], gray, reference, seed["class_id"])
+            observation = choose_detection(predicted, detected[index], gray, reference,
+                                           seed["class_id"], min_confidence)
             if observation is not None:
                 predicted = np.asarray(observation["box"], dtype=np.float32)
                 last_detector = index
@@ -356,7 +360,7 @@ def process_window(source, number, window, detector, args, output):
         for direction in (-1, 1):
             candidates, stop = track_direction(seed, indices, grays, sampled, detections,
                                                 round(args.radius*source["fps"]), direction,
-                                                source["decisions"])
+                                                source["decisions"], args.min_detector_confidence)
             stops[stop] += 1
             for p in candidates:
                 if proposal_allowed(source, p["frame_index"], p["box"]):
@@ -407,9 +411,12 @@ def main():
     parser.add_argument("--interval", type=float, default=.1)
     parser.add_argument("--tracking-step", type=float, default=1/30)
     parser.add_argument("--limit-windows", type=int, default=0)
+    parser.add_argument("--min-detector-confidence", type=float, default=.75)
     args = parser.parse_args()
     if args.radius <= 0 or args.interval <= 0 or not 0 < args.tracking_step <= args.interval:
         parser.error("时间参数必须为正数，中间帧间隔不得超过保存间隔")
+    if not 0 <= args.min_detector_confidence <= 1:
+        parser.error("MRZH 置信度阈值必须在 0 到 1 之间")
     cv2.setNumThreads(2)
     review_bytes = args.review.read_bytes()
     review = json.loads(review_bytes.decode("utf-8-sig"))
@@ -420,7 +427,8 @@ def main():
     settings = {"review_sha256": hashlib.sha256(review_bytes).hexdigest(), "radius_s": args.radius,
                 "interval_s": args.interval, "tracking_step_s": args.tracking_step,
                 "sam2_used": False, "algorithm": "target_CSRT_flow_hint_MRZH_v2",
-                "limit_windows": args.limit_windows}
+                "limit_windows": args.limit_windows,
+                "min_detector_confidence": args.min_detector_confidence}
     setting_path = output / "settings.json"
     if setting_path.exists() and json.loads(setting_path.read_text(encoding="utf-8")) != settings:
         parser.error("输出目录参数不一致，请使用新目录")
@@ -461,12 +469,16 @@ def main():
         write_json(output / "progress.json", progress)
         print(json.dumps(progress), flush=True)
     all_frames.sort(key=lambda f: (f["video"], f["frame_index"]))
+    all_frames, removed_boxes, removed_frames = filter_frames(
+        all_frames, args.min_detector_confidence)
     assert len({f["id"] for f in all_frames}) == len(all_frames), "重复帧"
     summary = {"human_positive_seed_photos": original_positives, "target_positive_photos": original_positives*10,
                "positive_candidate_photos": len(all_frames), "candidate_boxes": sum(len(f["boxes"]) for f in all_frames),
                "human_seed_photos_included": sum(f["human_confirmed"] for f in all_frames),
                "candidate_expansion_ratio": round(len(all_frames)/max(1, original_positives), 2),
                "videos": dict(Counter(f["video"] for f in all_frames)), "windows": stats,
+               "filtered_low_confidence_boxes": removed_boxes,
+               "filtered_empty_frames": removed_frames,
                "warning": "追踪候选尚未经人工审核，不能将漏检自动当作负样本", **settings}
     write_json(output / "tracks.json", {"frames": all_frames, "summary": summary})
     write_json(output / "summary.json", summary)
