@@ -89,6 +89,8 @@ powershell -ExecutionPolicy Bypass -File scripts\run_cpp.ps1 --frames 1 --headle
 
 ## 配置
 
+目前为实机测试选择的是 `models/mrzh-candidate.onnx`。原模型仍在 `models/mrzh-fix.onnx`；若需回退，只需把 `configs/default.ini` 的 `[model] path` 改回 `models/mrzh-fix.onnx`，重新启动 MRZH 控制程序。游戏的 `mingrizhihou.exe` 快捷方式只启动游戏，不启动 MRZH 控制程序。
+
 编辑 `configs/default.ini`：
 
 - `confidence`：识别阈值，越高越严格。
