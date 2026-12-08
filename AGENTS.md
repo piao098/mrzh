@@ -10,3 +10,4 @@
 - Keep aim control OFF on every launch. A rebound global hotkey may be persisted on manual save or normal close, but the ON/OFF state must never be persisted.
 - Keep all user-visible control-panel text in Chinese; retain short technical symbols such as Kp and Kd only where they help identify the control term.
 - Offline annotation review uses detector boxes only, without SAM2; apply confidence >0.87, order videos by recording time and frames by timestamp, and export only explicitly reviewed frames. A retained reviewed image with all boxes rejected has an empty negative label.
+- For expanding confirmed video labels, keep original human decisions intact, use nearby-frame tracking only as review candidates, and never turn tracking misses into negative samples. Record the seed review hash, crop coordinates, frame indices, and track evidence for each run.
