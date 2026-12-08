@@ -1,0 +1,4 @@
+data/review1000.zip filter=lfs diff=lfs merge=lfs -text
+models/teacher/*.safetensors filter=lfs diff=lfs merge=lfs -text
+models/teacher/gdino_t/model.safetensors filter=lfs diff=lfs merge=lfs -text
+models/teacher/sam2_t/model.safetensors filter=lfs diff=lfs merge=lfs -text
