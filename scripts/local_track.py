@@ -11,7 +11,7 @@ import shutil
 import sys
 import time
 from collections import Counter, defaultdict
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import cv2
 import numpy as np
@@ -22,7 +22,7 @@ from filter_track_confidence import filter_frames
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from python_test.core import decode_yolov8
-from review_four import iou, recording_start
+from review_four import iou
 
 
 def write_json(path, value):
@@ -114,12 +114,19 @@ def local_motion(previous, current, box):
 
 
 class Detector:
-    def __init__(self):
+    def __init__(self, device="auto"):
         options = ort.SessionOptions()
         options.intra_op_num_threads = 2
         options.inter_op_num_threads = 1
+        available = ort.get_available_providers()
+        if device == "cuda" and "CUDAExecutionProvider" not in available:
+            raise RuntimeError("服务器的 ONNX Runtime 没有 CUDAExecutionProvider")
+        providers = (["CUDAExecutionProvider", "CPUExecutionProvider"]
+                     if device != "cpu" and "CUDAExecutionProvider" in available
+                     else ["CPUExecutionProvider"])
         self.session = ort.InferenceSession(str(ROOT / "models/mrzh-fix.onnx"),
-                                           sess_options=options, providers=["CPUExecutionProvider"])
+                                           sess_options=options, providers=providers)
+        self.provider = self.session.get_providers()[0]
         self.input = self.session.get_inputs()[0].name
         self.output = self.session.get_outputs()[0].name
 
@@ -157,22 +164,24 @@ def choose_detection(predicted, detections, gray, reference, class_id, min_confi
     return choices[0][1]
 
 
-def load_sources(review):
+def load_sources(review, video_dir=None):
     videos = {}
     for number in sorted({f["video"] for f in review["frames"]}):
         base = ROOT / "runs" / ("auto_fire" if number < 3 else "auto_fire_34") / f"video{number:02}"
         extraction = json.loads((base / "crops/extraction.json").read_text(encoding="utf-8-sig"))
         with (base / "crops/candidates.csv").open(encoding="utf-8-sig", newline="") as stream:
             rows = list(csv.DictReader(stream))
-        by_stem = {Path(row["crop"]).stem: row for row in rows}
+        by_stem = {PureWindowsPath(row["crop"]).stem: row for row in rows}
         by_index = {int(row["frame_index"]): row for row in rows}
-        capture = cv2.VideoCapture(extraction["video"])
+        video = (str(video_dir / PureWindowsPath(extraction["video"]).name)
+                 if video_dir else extraction["video"])
+        capture = cv2.VideoCapture(video)
         if not capture.isOpened():
-            raise RuntimeError(f"视频无法读取: {extraction['video']}")
+            raise RuntimeError(f"视频无法读取: {video}")
         fps = capture.get(cv2.CAP_PROP_FPS)
         count = int(capture.get(cv2.CAP_PROP_FRAME_COUNT))
         capture.release()
-        videos[number] = {"base": base, "video": extraction["video"], "fps": fps,
+        videos[number] = {"base": base, "video": video, "fps": fps,
                           "count": count, "by_stem": by_stem, "by_index": by_index,
                           "seeds": [], "decisions": {}}
     for frame in review["frames"]:
@@ -344,7 +353,7 @@ def process_window(source, number, window, detector, args, output):
     detections, reuse = {}, Counter()
     for index in sorted(sampled):
         row = source["by_index"].get(index)
-        cache = source["base"] / "labels/legacy" / f"{Path(row['crop']).stem}.json" if row else None
+        cache = source["base"] / "labels/legacy" / f"{PureWindowsPath(row['crop']).stem}.json" if row else None
         if cache and cache.exists():
             objects = json.loads(cache.read_text(encoding="utf-8-sig"))["objects"]
             detections[index] = [{"box": o["dino_box"], "score": float(o["dino_score"]),
@@ -403,6 +412,44 @@ def process_window(source, number, window, detector, args, output):
             "sampled": len(sampled), "tracking_frames": len(grays), "seeds": len(window["seeds"])}
 
 
+def cap_review_frames(frames, target, mandatory_ids=frozenset()):
+    """Keep every human decision and spread extra review frames across time."""
+    if target <= 0 or len(frames) <= target:
+        return frames
+    human = [frame for frame in frames if frame["human_confirmed"] or
+             frame["id"] in mandatory_ids]
+    buckets = defaultdict(list)
+    for frame in frames:
+        if frame["id"] not in mandatory_ids and not frame["human_confirmed"]:
+            buckets[(frame["video"], int(frame["timestamp_s"] / .2))].append(frame)
+    for group in buckets.values():
+        group.sort(key=lambda frame: -max((
+            box["detector_confidence"] for box in frame["boxes"]
+            if box["detector_confidence"] is not None), default=0))
+    selected = list(human)
+    keys = sorted(buckets)
+    slots = target - len(selected)
+    if slots <= 0:
+        selected = human
+    elif slots <= len(keys):
+        # Sample across the entire recording timeline, including later videos.
+        positions = ([round(i * (len(keys) - 1) / (slots - 1))
+                      for i in range(slots)] if slots > 1 else [len(keys) // 2])
+        selected.extend(buckets[keys[position]].pop(0) for position in positions)
+    else:
+        while len(selected) < target and keys:
+            next_keys = []
+            for key in keys:
+                if len(selected) >= target:
+                    break
+                selected.append(buckets[key].pop(0))
+                if buckets[key]:
+                    next_keys.append(key)
+            keys = next_keys
+    selected.sort(key=lambda frame: (frame["video"], frame["frame_index"]))
+    return selected
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--review", type=Path, default=Path.home()/"Desktop/review_all.json")
@@ -413,11 +460,16 @@ def main():
     parser.add_argument("--limit-windows", type=int, default=0)
     parser.add_argument("--min-detector-confidence", type=float, default=.75)
     parser.add_argument("--allow-tracker-only", action="store_true")
+    parser.add_argument("--target-photos", type=int, default=0)
+    parser.add_argument("--video-dir", type=Path)
+    parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
     args = parser.parse_args()
     if args.radius <= 0 or args.interval <= 0 or not 0 < args.tracking_step <= args.interval:
         parser.error("时间参数必须为正数，中间帧间隔不得超过保存间隔")
     if not 0 <= args.min_detector_confidence <= 1:
         parser.error("MRZH 置信度阈值必须在 0 到 1 之间")
+    if args.target_photos < 0:
+        parser.error("目标图片数量不得为负数")
     cv2.setNumThreads(2)
     review_bytes = args.review.read_bytes()
     review = json.loads(review_bytes.decode("utf-8-sig"))
@@ -430,7 +482,10 @@ def main():
                 "sam2_used": False, "algorithm": "target_CSRT_flow_hint_MRZH_v2",
                 "limit_windows": args.limit_windows,
                 "min_detector_confidence": args.min_detector_confidence,
-                "require_detector_on_candidate_frame": not args.allow_tracker_only}
+                "require_detector_on_candidate_frame": not args.allow_tracker_only,
+                "target_photos": args.target_photos,
+                "video_dir": str(args.video_dir.resolve()) if args.video_dir else None,
+                "device": args.device}
     setting_path = output / "settings.json"
     if setting_path.exists() and json.loads(setting_path.read_text(encoding="utf-8")) != settings:
         parser.error("输出目录参数不一致，请使用新目录")
@@ -438,8 +493,8 @@ def main():
     shutil.copy2(args.review, output / "seed_review.json")
     (output / "images").mkdir(exist_ok=True)
     (output / "windows").mkdir(exist_ok=True)
-    sources = load_sources(review)
-    detector = Detector()
+    sources = load_sources(review, args.video_dir)
+    detector = Detector(args.device)
     jobs = []
     for number, source in sources.items():
         for window in make_windows(source["seeds"], source["fps"], source["count"], args.radius):
@@ -473,6 +528,8 @@ def main():
     all_frames.sort(key=lambda f: (f["video"], f["frame_index"]))
     all_frames, removed_boxes, removed_tracker_boxes, removed_frames = filter_frames(
         all_frames, args.min_detector_confidence, not args.allow_tracker_only)
+    photos_before_cap = len(all_frames)
+    all_frames = cap_review_frames(all_frames, args.target_photos)
     assert len({f["id"] for f in all_frames}) == len(all_frames), "重复帧"
     summary = {"human_positive_seed_photos": original_positives, "target_positive_photos": original_positives*10,
                "positive_candidate_photos": len(all_frames), "candidate_boxes": sum(len(f["boxes"]) for f in all_frames),
@@ -482,6 +539,8 @@ def main():
                "filtered_low_confidence_boxes": removed_boxes,
                "filtered_tracker_only_boxes": removed_tracker_boxes,
                "filtered_empty_frames": removed_frames,
+               "candidate_photos_before_cap": photos_before_cap,
+               "detector_provider": detector.provider,
                "warning": "追踪候选尚未经人工审核，不能将漏检自动当作负样本", **settings}
     write_json(output / "tracks.json", {"frames": all_frames, "summary": summary})
     write_json(output / "summary.json", summary)

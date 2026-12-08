@@ -11,3 +11,4 @@
 - Keep all user-visible control-panel text in Chinese; retain short technical symbols such as Kp and Kd only where they help identify the control term.
 - Offline annotation review uses detector boxes only, without SAM2; apply confidence >0.87, order videos by recording time and frames by timestamp, and export only explicitly reviewed frames. A retained reviewed image with all boxes rejected has an empty negative label.
 - For expanding confirmed video labels, keep original human decisions intact, use nearby-frame tracking only as review candidates, and never turn tracking misses into negative samples. Record the seed review hash, crop coordinates, frame indices, and track evidence for each run.
+- Publish new tracking review boxes only when MRZH detects the same frame with confidence at least 0.75; preserve previously reviewed candidates when expanding a review set. Keep new candidates unreviewed until explicitly confirmed.
