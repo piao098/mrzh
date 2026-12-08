@@ -412,6 +412,7 @@ def main():
     parser.add_argument("--tracking-step", type=float, default=1/30)
     parser.add_argument("--limit-windows", type=int, default=0)
     parser.add_argument("--min-detector-confidence", type=float, default=.75)
+    parser.add_argument("--allow-tracker-only", action="store_true")
     args = parser.parse_args()
     if args.radius <= 0 or args.interval <= 0 or not 0 < args.tracking_step <= args.interval:
         parser.error("时间参数必须为正数，中间帧间隔不得超过保存间隔")
@@ -428,7 +429,8 @@ def main():
                 "interval_s": args.interval, "tracking_step_s": args.tracking_step,
                 "sam2_used": False, "algorithm": "target_CSRT_flow_hint_MRZH_v2",
                 "limit_windows": args.limit_windows,
-                "min_detector_confidence": args.min_detector_confidence}
+                "min_detector_confidence": args.min_detector_confidence,
+                "require_detector_on_candidate_frame": not args.allow_tracker_only}
     setting_path = output / "settings.json"
     if setting_path.exists() and json.loads(setting_path.read_text(encoding="utf-8")) != settings:
         parser.error("输出目录参数不一致，请使用新目录")
@@ -469,8 +471,8 @@ def main():
         write_json(output / "progress.json", progress)
         print(json.dumps(progress), flush=True)
     all_frames.sort(key=lambda f: (f["video"], f["frame_index"]))
-    all_frames, removed_boxes, removed_frames = filter_frames(
-        all_frames, args.min_detector_confidence)
+    all_frames, removed_boxes, removed_tracker_boxes, removed_frames = filter_frames(
+        all_frames, args.min_detector_confidence, not args.allow_tracker_only)
     assert len({f["id"] for f in all_frames}) == len(all_frames), "重复帧"
     summary = {"human_positive_seed_photos": original_positives, "target_positive_photos": original_positives*10,
                "positive_candidate_photos": len(all_frames), "candidate_boxes": sum(len(f["boxes"]) for f in all_frames),
@@ -478,6 +480,7 @@ def main():
                "candidate_expansion_ratio": round(len(all_frames)/max(1, original_positives), 2),
                "videos": dict(Counter(f["video"] for f in all_frames)), "windows": stats,
                "filtered_low_confidence_boxes": removed_boxes,
+               "filtered_tracker_only_boxes": removed_tracker_boxes,
                "filtered_empty_frames": removed_frames,
                "warning": "追踪候选尚未经人工审核，不能将漏检自动当作负样本", **settings}
     write_json(output / "tracks.json", {"frames": all_frames, "summary": summary})
