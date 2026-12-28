@@ -13,17 +13,28 @@ int main() {
   CHECK(cd.update(start + 1ms, false) == 0);
   CHECK(cd.update(start + 10ms, true) == 3);
   CHECK(cd.update(start + 510ms, false) == 2);
-  CHECK(cd.update(start + 1100ms, true) == 2);
-  CHECK(cd.update(start + 2509ms, true) == 1);
-  CHECK(cd.update(start + 2510ms, true) == 0);
+  CHECK(cd.update(start + 1100ms, true) == 3);
+  CHECK(cd.update(start + 2510ms, true) == 2);
+  CHECK(cd.update(start + 3599ms, true) == 1);
+  CHECK(cd.update(start + 3600ms, true) == 0);
   CHECK(cd.update(start + 10s, true) == 0);
   CHECK(cd.update(start + 11s, false) == 0);
   CHECK(cd.update(start + 12s, true) == 3);
   CHECK(cd.update(start + 20s, false) == 0);
-  const timer::Settings settings{10s, 50, 60, 64};
+  const auto settings = timer::Settings::read(std::filesystem::absolute(L"missing-qtimer-test.ini"));
+  CHECK(settings.duration == 12s);
+  timer::Countdown skill(settings.duration);
+  CHECK(skill.update(start, false) == 0);
+  CHECK(skill.update(start + 1s, true) == 12);
+  CHECK(skill.update(start + 5s, false) == 8);
+  CHECK(skill.update(start + 6s, true) == 12);
+  CHECK(skill.update(start + 6100ms, false) == 12);
+  CHECK(skill.update(start + 6200ms, true) == 12);
+  CHECK(skill.update(start + 18s, false) == 1);
+  CHECK(skill.update(start + 18200ms, false) == 0);
   const POINT pos = settings.center(2560, 1440);
-  CHECK(pos.x == 1280 && pos.y == 864);
-  std::cout << "Q: simulated press, hold, repeat, expiry, rearm, delayed frame and position passed\n";
+  CHECK(pos.x == 1280 && pos.y == 216);
+  std::cout << "Q: 12 seconds from last press, hold, expiry, rearm and center (1280,216) passed\n";
 
   timer::GraphicsSession graphics;
   CHECK(graphics.valid());
@@ -34,7 +45,7 @@ int main() {
   constexpr DWORD flags = WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW;
   CHECK((style & flags) == flags);
   const POINT outside{GetSystemMetrics(SM_XVIRTUALSCREEN) - 600, 0};
-  for (int n : {999, 10, 1}) {
+  for (int n : {999, 12, 1}) {
     CHECK(digits.show(n, outside));
     CHECK(IsWindowVisible(window));
     const auto area = digits.size().cx * digits.size().cy;

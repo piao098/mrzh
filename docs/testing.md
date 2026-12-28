@@ -2,7 +2,7 @@
 
 ## Q timer
 
-`scripts/test_all.ps1 -TimerOnly` runs simulated key and monotonic clock checks plus offscreen window checks without game capture or real input. Press/hold, ignored repeat, expiry, rearm, delayed frames, position, transparent background, opaque digit pixels, click-through/no-activate styles, topmost recovery and hiding at zero passed. `QTimer.exe --check` renders into a hidden window without reading Q. The actual game and physical keyboard are not part of these tests.
+`scripts/test_all.ps1 -TimerOnly` passed with simulated presses at 1.0, 6.0 and 6.2 seconds: the last press kept the digit visible at 18.0 and expired at 18.2. Holding Q did not extend the countdown. The default center was (1280,216) at 2560×1440. Offscreen transparency, opaque digits, click-through/no-activate styles, topmost recovery and hiding at zero passed. The deployed `QTimer.exe --check` rendered into a hidden window without reading Q. No physical input or in-game display was tested.
 
 Run:
 

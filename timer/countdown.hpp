@@ -11,7 +11,7 @@ class Countdown {
   int update(Clock::time_point now, bool down) {
     const bool pressed = down && !was_down_;
     was_down_ = down;
-    if (pressed && now >= end_) end_ = now + duration_;
+    if (pressed) end_ = now + duration_;
     if (now >= end_) return 0;
     return static_cast<int>(std::chrono::ceil<std::chrono::seconds>(end_ - now).count());
   }

@@ -47,7 +47,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR args, int) {
     timer::GraphicsSession graphics;
     if (!graphics.valid()) return 2;
     timer::Digits digits(settings.font);
-    return digits.handle() && digits.draw(10) ? 0 : 3;
+    const auto seconds = std::chrono::ceil<std::chrono::seconds>(settings.duration).count();
+    return digits.handle() && digits.draw(static_cast<int>(seconds)) ? 0 : 3;
   }
   HANDLE stop = CreateEventW(nullptr, TRUE, FALSE, L"Local\\MRZH.QTimer.Stop");
   if (!stop) return 1;

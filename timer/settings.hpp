@@ -18,9 +18,9 @@ struct Settings {
       const double v = std::wcstod(text, &end);
       return end != text && !*end && std::isfinite(v) && v >= low && v <= high ? v : fallback;
     };
-    return {std::chrono::milliseconds(std::llround(number(L"seconds", 10, 0.1, 999) * 1000)),
+    return {std::chrono::milliseconds(std::llround(number(L"seconds", 12, 0.1, 999) * 1000)),
             static_cast<int>(number(L"x_percent", 50, 0, 100)),
-            static_cast<int>(number(L"y_percent", 60, 0, 100)),
+            static_cast<int>(number(L"y_percent", 15, 0, 100)),
             static_cast<int>(number(L"font_px", 64, 16, 200))};
   }
 
