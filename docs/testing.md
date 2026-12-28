@@ -1,5 +1,9 @@
 # Testing
 
+## Q timer
+
+`scripts/test_all.ps1 -TimerOnly` runs simulated key and monotonic clock checks plus offscreen window checks without game capture or real input. Press/hold, ignored repeat, expiry, rearm, delayed frames, position, transparent background, opaque digit pixels, click-through/no-activate styles, topmost recovery and hiding at zero passed. `QTimer.exe --check` renders into a hidden window without reading Q. The actual game and physical keyboard are not part of these tests.
+
 Run:
 
 ```powershell

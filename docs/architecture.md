@@ -1,5 +1,11 @@
 # Architecture
 
+## Keyboard-only Q timer
+
+`QTimer.exe` is independent of the tracker, its panel and its input-output worker. It polls only the high bit of `GetAsyncKeyState('Q')`, without a hook, game/window lookup, screen capture or synthesized input. A rising edge starts an absolute monotonic deadline. While cooling down the edge history keeps updating, so holding Q through expiry cannot retrigger. No key events are logged.
+
+Only a topmost, nonactivating, click-through number is drawn. A memory bitmap supplies the alpha channel; the background is transparent, the digit interior opaque. While active the window reasserts its own position every 250 ms without examining other windows. A session-local event lets a second launch stop the first. Settings are read beside the executable, not from the working directory.
+
 ## Product boundary
 
 The project detects and tracks targets from user-visible image sources. It excludes process injection, protected-memory access, activation bypass, concealment, and anti-cheat evasion. The optional actuator uses the documented Windows `SendInput` API and is guarded by explicit per-launch authorization, rate limits, and an emergency stop; there is no foreground-process allowlist.
