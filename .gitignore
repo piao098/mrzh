@@ -1,6 +1,7 @@
 .venv/
 .deps/
 build/
+build-shortcut/
 __pycache__/
 *.pyc
 runs/

@@ -2,9 +2,13 @@
 
 ## Keyboard-only Q timer
 
-`QTimer.exe` is independent of the tracker, its panel and its input-output worker. It polls only the high bit of `GetAsyncKeyState('Q')`, without a hook, game/window lookup, screen capture or synthesized input. Each new press replaces the deadline with the press time plus the configured duration (12 seconds by default), even during cooldown. Holding Q through expiry cannot retrigger. No key events are logged.
+`QTimer.exe` is independent of the tracker, its panel and its input-output worker. It polls only the high bit of `GetAsyncKeyState('Q')`, without a hook, screen capture or synthesized input. In shortcut mode it looks up `lifeafter.exe` and waits for that process to exit. Each new press replaces the deadline with the press time plus the configured duration (12 seconds by default), even during cooldown. Holding Q through expiry cannot retrigger. No key events are logged.
 
 Only a topmost, nonactivating, click-through number is drawn. A memory bitmap supplies the alpha channel; the background is transparent, the digit interior opaque. While active the window reasserts its own position every 250 ms without examining other windows. A session-local event lets a second launch stop the first. Settings are read beside the executable, not from the working directory.
+
+The timer requests administrator privileges in its executable manifest so its topmost countdown can remain visible over an elevated game. Windows displays its standard UAC prompt when the timer starts.
+
+The `--start-game` shortcut mode ensures the game and timer are running. It checks for `lifeafter.exe` before launching the sibling `mingrizhihou.exe`, and holds a named single-instance mutex for the timer lifetime. Repeated shortcut launches reuse both existing processes. The timer waits on the actual `lifeafter.exe` process handle and exits when that process ends; the launcher ending first does not stop the timer. A normal standalone second launch signals the separate stop event.
 
 ## Product boundary
 

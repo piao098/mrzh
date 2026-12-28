@@ -2,7 +2,9 @@
 
 ## Q 技能倒计时（独立）
 
-双击项目根目录的 `QTimer.exe` 启动，空闲时没有界面。每次按下 Q 都从 12 秒重新倒数，按住不放只触发一次。数字向上取整，从最后一次按下算起，到期直接消失。再次双击同一程序退出。无需启动 `MRZH.exe`。
+从桌面原游戏快捷方式启动时，会启动游戏并确保 QTimer 正在运行；重复点快捷方式不会重复打开游戏或计时器。游戏进程退出后，QTimer 会自动退出。独立双击 `QTimer.exe` 仍可单独启动计时器；空闲时没有界面。每次按下 Q 都从 12 秒重新倒数，按住不放只触发一次。数字向上取整，从最后一次按下算起，到期直接消失。再次独立双击 QTimer 可退出。无需启动 `MRZH.exe`。
+
+QTimer 需要管理员权限，启动时 Windows 会显示标准 UAC 确认框。确认后计时器和游戏处于相同权限级别，置顶数字才能显示在提升权限运行的游戏上方。
 
 同目录 `QTimer.ini` 的 `seconds=12` 是冷却时长，可填 0.1 到 999 秒。`x_percent=50`、`y_percent=15` 让数字水平居中，距主屏顶部 15%（2560×1440 下中心为 1280,216）。`font_px=64` 是字号。修改后重启小工具生效。
 
@@ -97,7 +99,7 @@ powershell -ExecutionPolicy Bypass -File scripts\run_cpp.ps1 --frames 1 --headle
 
 ## 配置
 
-目前为实机测试选择的是 `models/mrzh-candidate.onnx`。原模型仍在 `models/mrzh-fix.onnx`；若需回退，只需把 `configs/default.ini` 的 `[model] path` 改回 `models/mrzh-fix.onnx`，重新启动 MRZH 控制程序。游戏的 `mingrizhihou.exe` 快捷方式只启动游戏，不启动 MRZH 控制程序。
+目前为实机测试选择的是 `models/mrzh-candidate.onnx`。原模型仍在 `models/mrzh-fix.onnx`；若需回退，只需把 `configs/default.ini` 的 `[model] path` 改回 `models/mrzh-fix.onnx`，重新启动 MRZH 控制程序。桌面游戏快捷方式会一并启动 QTimer，不启动 MRZH 控制程序。
 
 编辑 `configs/default.ini`：
 

@@ -4,6 +4,14 @@
 
 `scripts/test_all.ps1 -TimerOnly` passed with simulated presses at 1.0, 6.0 and 6.2 seconds: the last press kept the digit visible at 18.0 and expired at 18.2. Holding Q did not extend the countdown. The default center was (1280,216) at 2560×1440. Offscreen transparency, opaque digits, click-through/no-activate styles, topmost recovery and hiding at zero passed. The deployed `QTimer.exe --check` rendered into a hidden window without reading Q. No physical input or in-game display was tested.
 
+Shortcut launch mode compiled and passed the timer regression suite. The deployed binary beside `E:\mrzh\mingrizhihou.exe` passed `--check`, and its SHA-256 matched the build output. The desktop shortcut targets `E:\mrzh\QTimer.exe --start-game`; launching it produced one QTimer process and one `lifeafter.exe` process, both responsive across three five-second samples. The executable manifest contains `requireAdministrator`. The countdown's visibility over the game's rendered image was not visually inspected.
+
+The executable manifest requests `requireAdministrator` so the countdown overlay can layer over an elevated game. Windows may show its standard UAC prompt when the shortcut starts QTimer. In-game visibility still depends on the game's display mode and was not visually verified.
+
+Lifecycle regression: the native test checks that standalone mode stays independent, shortcut mode checks for the game every 250 ms, a missing game ends tracking after a two-minute startup grace period, an attached simulated process handle keeps the timer alive, and signaling that handle makes it exit. No real game process was terminated during this test. Repeated shortcut launches signal the existing timer to begin tracking the game; the launcher process lifetime is not used as a proxy.
+
+Final lifecycle build: standalone CMake Release build, native timer tests and build-output `QTimer.exe --check` passed. The build and deployed `E:\mrzh\QTimer.exe` SHA-256 values match (`3BA9DDA364C7FA52EED274E81C267D2BD6AAFBB9AE43261E944D3F0D92B16652`). A second `--check` against the deployed file was cancelled at its administrator prompt, so deployed interactive launch was not re-tested in this run.
+
 Run:
 
 ```powershell

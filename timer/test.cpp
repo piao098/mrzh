@@ -1,12 +1,40 @@
 #include "countdown.hpp"
 #include "settings.hpp"
 #include "digits.hpp"
+#include "game_lifetime.hpp"
 #include <iostream>
 
 #define CHECK(expr) do { if (!(expr)) { std::cerr << "Failed line " << __LINE__ << ": " #expr "\n"; return 1; } } while (false)
 
 int main() {
   using namespace std::chrono_literals;
+  {
+    using Lifetime = timer::GameLifetime;
+    const auto start = Lifetime::Clock::now();
+    Lifetime standalone;
+    CHECK(!standalone.needs_discovery(start));
+    CHECK(!standalone.should_exit(start + 3min));
+
+    Lifetime tracked;
+    tracked.request_tracking(start);
+    CHECK(tracked.needs_discovery(start));
+    CHECK(!tracked.needs_discovery(start + 100ms));
+    CHECK(tracked.needs_discovery(start + 250ms));
+    CHECK(!tracked.should_exit(start + 119s));
+    CHECK(tracked.should_exit(start + 120s));
+
+    HANDLE simulated_process = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    CHECK(simulated_process);
+    Lifetime attached;
+    attached.request_tracking(start);
+    attached.attach(simulated_process);
+    CHECK(!attached.needs_discovery(start + 1s));
+    CHECK(!attached.should_exit(start + 1s));
+    CHECK(SetEvent(simulated_process));
+    CHECK(attached.should_exit(start + 1s));
+    CloseHandle(simulated_process);
+    std::cout << "Q: standalone, discovery interval, startup timeout and game-exit tracking passed\n";
+  }
   timer::Countdown cd(2500ms);
   const timer::Countdown::Clock::time_point start{};
   CHECK(cd.update(start, true) == 0);
