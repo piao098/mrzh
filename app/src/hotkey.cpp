@@ -1,30 +1,64 @@
 #include "hotkey.hpp"
 #include <windows.h>
 #include <array>
+#include <chrono>
 namespace mrzh {
-bool Hotkey::down(int virtual_key){return (GetAsyncKeyState(virtual_key)&0x8000)!=0;}
-bool Hotkey::poll_toggle(){
-  if(capturing_)return false;
-  const bool key_down=down(virtual_key_);
-  if(suppress_until_release_){
-    if(!key_down){suppress_until_release_=false;latch_.update(false);}
-    return false;
-  }
-  return latch_.update(key_down);
+void Hotkey::start_sampling(){
+  sample();
+  worker_=std::jthread([this](std::stop_token stop){
+    while(!stop.stop_requested()){
+      std::this_thread::sleep_for(std::chrono::milliseconds(4));
+      sample();
+    }
+  });
 }
-void Hotkey::begin_capture(){capturing_=true;released_=false;}
+
+bool Hotkey::down(int virtual_key){return (GetAsyncKeyState(virtual_key)&0x8000)!=0;}
+void Hotkey::sample_locked(){
+  if(read_(VK_F12))pending_.stop=true;
+  if(pending_.stop||capturing_){
+    pending_.presses=0;
+    was_down_=true;
+    return;
+  }
+  const bool pressed=read_(virtual_key_);
+  if(pressed&&!was_down_)++pending_.presses;
+  was_down_=pressed;
+}
+void Hotkey::sample(){
+  std::scoped_lock lock(mutex_);
+  sample_locked();
+}
+Hotkey::Events Hotkey::refresh(){
+  std::scoped_lock lock(mutex_);
+  sample_locked();
+  const auto events=pending_;
+  pending_={};
+  if(events.stop){enabled_=false;capturing_=false;}
+  else if(events.presses%2!=0)enabled_=!enabled_;
+  return events;
+}
+void Hotkey::begin_capture(){
+  std::scoped_lock lock(mutex_);
+  capturing_=true;released_=false;enabled_=false;
+  pending_.presses=0;was_down_=true;
+}
 std::optional<int> Hotkey::poll_capture(){
+  std::scoped_lock lock(mutex_);
   if(!capturing_)return std::nullopt;
-  bool any=false;for(int key=1;key<256;++key)if(down(key)){any=true;break;}
-  if(!released_){if(!any)released_=true;return std::nullopt;}
+  if(pending_.stop||read_(VK_F12)){
+    pending_.stop=true;capturing_=false;return std::nullopt;
+  }
+  // Do not bind a button already held when the panel entered binding mode.
   for(int key=1;key<256;++key){
-    if(!down(key))continue;
+    if(!read_(key))continue;
+    if(!released_)return std::nullopt;
     capturing_=false;
     if(key==VK_ESCAPE||key==VK_F12)return std::nullopt;
     virtual_key_=key;
-    suppress_until_release_=true;
     return key;
   }
+  released_=true;
   return std::nullopt;
 }
 std::wstring Hotkey::name(int key){

@@ -1,5 +1,12 @@
 # Testing
 
+## Native paired detector
+
+- `scripts/test_all.ps1` passed: 6 Python tests, CUDA smoke, native core and timer, synthetic native pair replay, overlay order/exclusion/focus, two-frame headless DXGI and forced capture recovery. An earlier stale native core object crashed on nonempty results. CMake now explicitly tracks application headers across native translation units; rebuilt `build` and `build_diag` and checked the same synthetic nonempty sequence in both. The earlier overlay failure below did not reproduce after rebuild.
+- `scripts/run_cpp.ps1 --frames 1 --headless --test-capture-recovery`: `skull_pair`, display 2560×1440, crop origin (960,400), 640×640, both input and aim disabled. Previous INI separately exercised `role-f5819fe2.onnx`, CUDA, 480×480. No interactive input/game test.
+- From the project root after `. ./scripts/runtime_env.ps1`, run `.\.venv\Scripts\python.exe scripts/check_pair.py build/pair_replay.exe <video> <new.csv>` with the same 1440p recording as below. Synthetic checks: centered point, signs of movement, missing blue, reacquisition, out-of-bounds. The native test links no mouse output and reports simulated steps before Y scaling.
+- Frames 1920–2039, 6420–6539 and 9450–9569: 360 crops, 189 frames with pairs, 206 pairs, 186 selected frames, 3 held out by lock continuity. All counts matched Python, every selected coordinate belonged to that frame's Python detections. No motion on all 174 unselected frames. Detector only: median 3.85 ms, p95 7.00 ms. Local `runs/paired/native.csv` records the replay; these counts are neither recognition accuracy nor end-to-end latency.
+
 ## Paired skull checks (offline)
 
 - `Pair.cmd` on `lifeafter 2026.12.30 - 01.31.32.02.mp4`, 2560×1440, 14,012 frames, `--every 30 --max-examples 120`, scores 0.79/0.64: 468 samples, 87 paired frames, 89 pairs with in-frame estimates, 87 decodable full-size JPGs and 8 sheets. Frames 1980 and 12180 had two pairs. Absolute icon row difference: median 1 px, p95 2 px, max 3 px. This measures alignment only; unsampled frames and missed detections are not negatives.
@@ -13,15 +20,48 @@
 - Full 2560×1440 recording, threshold 0.79: 9,178 frames, 4,634 with detections, 1,123 with multiple detections. 6,043 boxes (1,447 without bar evidence). All visible points fall within their clipped boxes, including 5 cases where the estimated center was above the frame. Median detection time 19.225 ms (p95 35.466 ms) in the final offline run under concurrent load; 480×480 crops over 20 frames × 5 repetitions took 1.59 ms median. Calibration and checks used the same recording. Counts are not precision or recall.
 - A 20-image review batch was generated. A mock DOM exercised confirm, add, delete and reset without desktop interaction. Nine synthetic inputs included one unreviewed sample excluded and one explicit empty negative. Training used 5 images and validation 3 images, one epoch on RTX 4060, batch 2, 320 pixels. ONNX Runtime returned finite output `[1,5,2100]` with class `skull`. This is pipeline verification, not a trained release. `scripts/test_all.ps1` passed in the working project including overlay and capture recovery.
 
+## Q timer
+
+`scripts/test_all.ps1 -TimerOnly` passed with simulated presses at 1.0, 6.0 and 6.2 seconds: the last press kept the digit visible at 18.0 and expired at 18.2. Holding Q did not extend the countdown. The default center was (1280,216) at 2560×1440. Offscreen transparency, opaque digits, click-through/no-activate styles, topmost recovery and hiding at zero passed. The deployed `QTimer.exe --check` rendered into a hidden window without reading Q. No physical input or in-game display was tested.
+
+## Tap-to-toggle input
+
+- `build` and `build_diag` core tests passed with simulated keys: startup held, 1,000 unrelated samples, 1,000 held samples, release stays on, second tap off, two taps between frames, worker-sampled F8, rebind, Esc and latched F12. Role replay checked mock moves after release, no new move after the second press and rejection in the background.
+- `scripts/test_all.ps1` passed six Python tests, Python CUDA smoke, native build and core tests, then stopped at `app/tests/test_overlay.cpp:36` (missing topmost flag). The pre-rebuild `build_diag` overlay test failed at the same assertion. No overlay ordering logic or assertions were changed.
+- Ran both remaining native headless checks separately (normal and forced recovery) and `scripts/run_cpp.ps1 --headless --frames 2`. Each completed two frames with CUDA, aim off and input disabled. Physical keys and game response were not tested.
+
+## Independent-axis motion regression
+
+`scripts/test_all.ps1` passed: 6 Python tests, native core and overlay tests, Python CUDA smoke and two native headless CUDA runs (normal and forced capture recovery). Both native logs showed `movement_path=axis_exponential` and disabled input. The interactive panel was not restarted.
+
+For 60 simulated frames at each of 30 and 60 Hz, X error 160 px and alternating Y error ±2 px, sensitivity 0.8, EMA 0.5, boost 9.9, old floor 2, Y scale 0.74, speed cap 200 and no jitter: cumulative absolute Y counts were 840 before and 0 after. X matched frame by frame (totals 11671 and 6080 respectively). The 20-frame constant +2 px X check produced 4 and 2 counts respectively. Native tests switch back and forth; Python also checks swapped axes. Fixed inputs are not closed-loop performance measurements or gameplay validation.
+
+## Desktop pointer latency and duplicate panel regression
+
+- Three interactive starts appeared before the first of their three normal exits. In the following single session (11,289 frames), 55 reporting intervals with left-button presses and zero active frames included 88 clicks and zero sent moves. Three other intervals contained both left presses and active frames; per-second data cannot establish exact event timing.
+- Synthetic scheduling probe: a private message-only window, `PeekMessage` drain followed by 2 ms requested sleep, 8 warmups then 160 consecutive synchronous `WM_NULL` round trips. Median 15.496 ms, p95 16.502 ms. This illustrates scheduling stalls, not measured mouse latency or a before/after gameplay comparison.
+- `scripts/test_all.ps1` passed (5 Python tests, native replay, foreground guard, overlay order, GPU smoke and forced capture recovery). Simulated input covered 1,000 left-only samples with the side binding, release, binding click exclusion, second side button, Esc and a latched F12 pulse. Both `build` and `build_diag` import `GetAsyncKeyState` without hook installation, hook chaining or system mouse settings imports. `scripts/run_cpp.ps1 --headless --frames 2` loaded the Role model via CUDA with input disabled. A pre-held test mutex caused the interactive binary to log `duplicate panel launch skipped` and exit before initialization. No real input was generated. Physical pointer feel and in-game behavior require user confirmation.
+
+## Overlay order and Role replay
+
+- `scripts/test_all.ps1` passed: 5 Python tests, Python CUDA smoke, C++ Release build, simulated control tests, offscreen Win32 overlay regression, and two native CUDA runs of two frames each (normal and forced capture recovery). Native smoke runs use the freshly built `build` executable to avoid relinking an active `build_diag` session. No real mouse events were sent by the tests.
+- `mrzh_overlay_tests` creates a synthetic game and a real overlay offscreen in the test process. Both windows had topmost style; three successive occlusions recovered. Hidden and demoted windows recovered; unrelated executable and manual disable did not trigger repair. Capture exclusion and foreground focus were preserved. This does not test exclusive fullscreen or rendering in the actual game.
+- Historical hold-mode result: `mrzh_core_tests` replayed a Role box from frame `v02_f001892` through target selection, simulated hold and mock output. No target or released key produced no queue entry; a held target produced one move; a background attempt was rejected. No game response is inferred.
+- Diagnostic comparison: `data/review1000.zip`, frames with at least one human box fully inside desktop crop (1040,480,480,480), 53 total. RGB float bilinear resize to 320, CPU ONNX, confidence 0.50, suppression 0.45, match if any box overlaps a human box with IoU >= 0.50. Role matched 20 frames and the prior candidate matched 48. This historical training collection is not independent validation. Role at 0.35 matched 28 frames but unmatched boxes increased from 12 to 20; unmatched does not necessarily mean false. Keep 0.50 pending live evaluation.
+
+## Role model check
+
+models/role-f5819fe2.onnx: checked ONNX graph and compared PyTorch and ONNX Runtime CPU on random (seed 101) and zero RGB inputs, with zero head scores. Maximum absolute errors: xywh 0.003006 px, Role 1.079e-7. Native headless test completed two frames with real output disabled. Gameplay accuracy not measured.
+
 Run:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/test_all.ps1
 ```
 
-Checks include Python unit tests, real ONNX desktop inference, CMake compilation, native core tests, relative-motion limit tests, and a short native DXGI/inference run. Success proves tensor compatibility and pipeline execution, not scene-specific detection quality; that requires representative labeled footage.
+Checks include Python unit tests, real ONNX desktop inference, CMake compilation, native Aimmy pointer-motion tests, foreground-input gating, and a short native DXGI/inference run. Success proves tensor compatibility and pipeline execution, not scene-specific detection quality; that requires representative labeled footage.
 
-The native core test also checks that the hotkey toggle changes only on a press edge and that the configured key is preserved through configuration save/load. Interactive key and mouse binding still requires a brief manual panel check because tests do not control the desktop UI.
+The native core test checks Aimmy pointer-motion bounds and direction reversal, press-to-toggle hotkey state, foreground-input gating, and configuration persistence. Interactive key and mouse binding still requires a manual panel check because tests do not control the desktop UI. Escape is reserved for cancelling hotkey binding.
 
 The localized panel is compiled as UTF-8. Normal-exit persistence writes only when panel values or the hotkey differ from the last saved state, avoiding unnecessary configuration rewrites.
 
@@ -31,30 +71,67 @@ The localized panel is compiled as UTF-8. Normal-exit persistence writes only wh
 - Python provider: CUDA on RTX 4060 Laptop GPU.
 - Python frame 30 inference: 7.72 ms.
 - C++ build and native core tests: passed.
-- Hotkey rising-edge toggle and configuration persistence tests: passed.
+- Hotkey configuration persistence tests: passed.
 - C++ provider: CUDA on RTX 4060 Laptop GPU.
 - C++ frame 30 inference: 14.16 ms.
 - DXGI capture: 30 consecutive frames completed.
-- Updated control panel: 5-frame visible startup completed with `辅瞄：关` and zero PD output.
+- Updated control panel: visible startup completed inactive and with zero Aimmy output.
 - Chinese control-panel build and 5-frame visible startup: passed; closing with unchanged values left `configs/default.ini` byte-for-byte unchanged.
 - Root `MRZH.exe` launcher: successfully started the native runtime; the smoke-test process was then closed.
 - Current desktop sample: zero detections, so positive-scene accuracy remains unverified.
 - DPI-aware DXGI diagnosis: selected `NVIDIA GeForce RTX 4060 Laptop GPU` / `\\.\DISPLAY1`, reported the physical desktop as `2560x1440`, and captured the expected centered region `960,400 640x640`. Before the DPI fix the same path reported `2048x1152` and an offset region `704,256 640x640` under 125% Windows scaling.
 - Exported `runs/dxgi_fixed.bmp`: decoded as `640x640`, mean pixel value `178.62`, standard deviation `44.43`; this confirms a non-black, varying image reached inference.
 - Exported-frame inference: CUDA completed in 3.73 ms with zero detections on the current desktop image. A representative in-game target frame is still required to validate model suitability.
-- Enable notification: the OFF-to-ON hotkey path calls `MessageBeep(MB_ICONASTERISK)` once. Compilation covers the call path; audible output remains a manual check because automated tests do not synthesize user input or control the desktop UI.
-- Guarded mouse-output build: passed. The native test verifies scale, fractional accumulation, and per-frame limiting without calling `SendInput`.
-- Automated runs keep the panel absent and real output unarmed. Manual checkbox authorization, actual cursor response, and `F12` emergency behavior require a short supervised manual test. Foreground-process filtering was intentionally removed.
-- Escape-close policy is unit-tested: an Escape press closes only when the panel is foreground, not while the game or another application is foreground.
+- Current runtime contains no activation, release, or emergency-stop sound call.
+- Guarded mouse-output build: passed. The native test verifies scale, fractional accumulation, per-frame limiting, foreground gating, and send-failure accounting without sending real input.
+- Automated runs keep the panel absent and real output unarmed. Interactive panel output defaults to armed; actual game response and `F12` emergency behavior require a short supervised manual test. Every real send is guarded by exact game-window foreground matching.
+- Escape-close policy was removed: an Escape press never closes the application and remains available to cancel hotkey binding.
 - DXGI capture resources expose a reconstruction path for fullscreen/display-mode changes; `--test-capture-recovery` rebuilds them before the smoke run without enabling mouse output.
-- Background/fullscreen recovery change on 2026-12-07: recoverable DXGI loss now clears stale motion state without switching aim OFF; output remains suppressed until a new frame and target arrive, then resumes automatically. Relative `SendInput` events use `MOUSEEVENTF_MOVE_NOCOALESCE` to preserve per-frame movement delivery. The full automated suite and Release build passed; a real fullscreen transition with live mouse output remains a supervised manual check.
+- Background/fullscreen recovery change on 2026-12-07: recoverable DXGI loss clears stale motion state without switching aim OFF; output remains suppressed until a new frame and target arrive, then resumes automatically.
 - Stability regression on 2026-12-07: the full suite passed, including foreground-only Escape policy and a forced DXGI rebuild followed by successful CUDA capture/inference.
-- Output/preview regression on 2026-12-07: the foreground-process filter was removed, the release build and full suite passed, and a visible 30-frame control-panel run completed with the double-buffered BGRA preview. The window uses the selected output and capture bounds to stay beside the capture rectangle instead of feeding its own preview back into DXGI. Real mouse output remained unarmed during automated checks.
+- Output/preview regression on 2026-12-07: the release build and full suite passed, and a visible 30-frame control-panel run completed with the double-buffered BGRA preview. The window uses the selected output and capture bounds to stay beside the capture rectangle instead of feeding its own preview back into DXGI. Real input remained unarmed during automated checks.
 - Overlay regression on 2026-12-07: a 30-frame visible CUDA run reported `overlay=available_capture_excluded` and completed normally with real mouse output unarmed. The transparent, click-through topmost window is aligned to the DXGI capture rectangle; it remains absent in headless tests and refuses to display if Windows cannot exclude it from capture. Exclusive-fullscreen visibility still requires a manual game-side check.
-- Response-controller simulation on 2026-12-07: Release-build native tests ran 12 cases covering plant response `0.5`, `1.0`, and `1.5` pixels/count plus `0` to `3` frame delays at a measured `6 ms/frame`. A `320`-pixel initial error reached the `1.5`-pixel deadzone in `2` to `13` frames; worst case was `13` frames, approximately `78 ms`. The test also exercises in-flight-count compensation and online response estimation. This is a control-loop simulation, not proof of behavior in a specific game.
-- The complete `scripts/test_all.ps1` run on 2026-12-07 reached the Python tests, CUDA smoke, build, and native core test successfully, but the live DXGI smoke then failed at startup with `DuplicateOutput failed`; the desktop duplication resource was unavailable at that moment. This environment-specific capture failure is separate from the response-controller test.
+- Earlier response-controller simulation notes refer to a removed controller and are not evidence for the current Aimmy implementation.
 
 The native control panel uses standard Win32 controls. Headless regression tests continue to exercise the same runtime configuration path without opening the window.
+
+## Foreground real-input regression (2026-12-07)
+
+## Aimmy pointer-motion migration (2026-12-07)
+
+- Python unit tests: 4/4 passed, including bounded Aimmy motion with the default Cubic Bezier path.
+- Native Release build: passed; `mrzh_core_tests.exe` passed Aimmy direction, bound, and reset checks.
+- Python headless CUDA smoke: passed with `output_enabled=false`.
+- Native headless CUDA/DXGI smoke: two frames passed, including the forced capture-recovery run; `input=disabled_headless` and `aim_enabled=false`.
+- `build/mrzh_live.exe` imports `SendInput`; it does not import `PostMessageW`.
+- No automated test sends real mouse input or controls the game window. Actual in-game response remains a manual check under the foreground-only guard.
+- Exponential tuning regression: with sensitivity `0.80`, edge multiplier `8.0`, and near floor `2.0`, representative horizontal outputs at radial errors `40, 80, 120, 160` were `4, 22, 48, 80`. With multiplier `100`, they were `33, 252, 592, 600`, confirming the raised range is effective and the final cap holds. Python 5/5 tests, native build, and native core tests passed without sending real input.
+- Y-rate multiplier is applied after Aimmy path output and before the fractional output accumulator. Its range is clamped to `0.10–2.00`; default `1.00` preserves previous behavior.
+- Hold-input/capture update: native tests cover down, continued hold, release, and emergency suppression. The default DXGI region is `480×480`; both native and Python preprocessing resize it to the unchanged model tensor `[1,3,320,320]`. Automated inference remains headless with real input disabled.
+- Current 480-region smoke: native CUDA/DXGI completed two frames with reported capture `1040,480 480x480`, `input=disabled_headless`, and `aim_enabled=false`; Python CUDA also completed two frames. Native core hold-state tests passed. Source inspection found no remaining `MessageBeep` call.
+- Maximum-speed regression covers the full configurable range through `600`; the previous internal `200` hard clamp was replaced by the live `1–600` panel value, with default `200` preserving prior behavior.
+
+- Read-only inspection of the game launcher's directory identified `lifeafter.exe` as the game process used for window matching.
+- `MouseOutput` now uses a fake target resolver, foreground checker, and input sender in native tests. Tests verify successful relative movement, background-window suppression with `ERROR_NOT_READY`, missing-window handling with `ERROR_NOT_FOUND`, and denied-send accounting. No real mouse input is generated by these tests.
+- The complete `scripts/test_all.ps1` run passed: 4 Python tests, CUDA Python inference, Release build, native core tests, two-frame CUDA/DXGI smoke, and forced DXGI recovery smoke.
+- Both headless smoke runs reported `output_enabled=false` and `input=disabled_headless`, confirming automated tests did not arm real mouse input.
+- The `build_diag/mrzh_live.exe` import table contains `SendInput` and does not contain `PostMessageW`.
+
+## Offline crop and negative-point experiment (2026-12-08)
+
+- First recording, first 180 seconds: 31 audio seeds at threshold 1.75; expanding each by ±0.9 seconds on a shared 0.3-second time grid yielded 134 unique source frames. All crops are 640×640. Metadata confirms `(1040,400,640,640)`, exactly 80 pixels right of the original center crop. Representative saved PNGs match source-frame pixels exactly; sampling times, seed distances, and frame uniqueness checks passed.
+- Both prompts completed all 134 images, with and without SAM2 negative points `(24,416)`, `(24,512)`, `(24,608)`. The two variants use identical DINO boxes and unchanged detection/text/mask-quality thresholds `0.40/0.30/0.80`.
+- Without negative points, `person` accepted 55 frames/62 boxes and `game character` accepted 102 frames/118 boxes. With negative points, the counts were 36 frames/41 boxes and 74 frames/86 boxes respectively. These are numeric filtering counts, not measured detection accuracy or verified enemy labels.
+- All 268 negative-point results passed mask-size, binary-pixel, tight bounding-box, source-coordinate, and label-normalization checks: 206 masks and 127 candidate label rows. Python syntax checks passed for both offline scripts. This change did not require a native build or real input tests.
+- Three early own-character examples dropped below mask quality 0.80, while the enemy at 22.65 seconds remained above it. At 165.45 seconds the player's own character still passed at approximately 0.897 despite excluding all three negative pixels. Negative points therefore help but do not reliably reject the whole player, and can also lower enemy-mask quality.
+- Artifacts: `runs/dense_right/index.html` (ordinary), `runs/neg_points/index.html` (negative points), and `runs/neg_points/compare.jpg` (matched examples). No game input was sent and the supplied real-time model was preserved.
+
+## Dense fusion and tracking experiment (2026-12-08)
+
+- Dense extraction with the same 31 audio seeds, 0.9-second neighborhoods, 640x640 original-resolution crops and 80-pixel right shift produced 406 unique frames at a 0.1-second grid. This is a sampling-density increase from the earlier 134-frame, 0.3-second grid; it does not imply 406 independently verified targets.
+- `scripts/refine_fire.py` now runs Grounding DINO `person.` and `game character.` plus the supplied `models/mrzh-fix.onnx` detector. The old model's tensor contract was checked directly: RGB `1x3x320x320` float32 input, `[1,6,2100]` output, class order `head/body`. All boxes are passed through one SAM2 image segmentation pass and then merged by IoU for the fused review view.
+- The expanded left negative grid is a soft SAM2 prompt. It can lower false self masks but can also suppress an enemy crossing the left region; it is not treated as a geometric exclusion rule. The fused page defaults accepted candidates to checked, allows frame-by-frame and box-by-box rejection, and exports browser-local decisions as `review_decisions.json`.
+- SAM2 video tracking was verified separately with `Sam2VideoModel`/`Sam2VideoProcessor`: a seeded box propagated masks through four consecutive 640x640 frames. `scripts/track_fire.py` keeps this as a separate experiment because propagated frames have no fresh detector/SAM image quality score and require human review before training use.
 
 ## Detector-only review validation (2026-12-08)
 

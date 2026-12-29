@@ -16,6 +16,7 @@ class DxgiCapture {
   [[nodiscard]] const std::string& description() const{return description_;}
   [[nodiscard]] int desktop_left() const{return desktop_left_;}
   [[nodiscard]] int desktop_top() const{return desktop_top_;}
+  [[nodiscard]] int desktop_height() const{return desktop_height_;}
   [[nodiscard]] int desktop_right() const{return desktop_left_+desktop_width_;}
   [[nodiscard]] int capture_left() const{return desktop_left_+source_x_;}
   [[nodiscard]] int capture_top() const{return desktop_top_+source_y_;}

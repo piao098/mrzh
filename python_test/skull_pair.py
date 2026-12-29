@@ -1,4 +1,4 @@
-"""Offline same-frame badge pairing and torso estimates for recorded footage."""
+"""Shared same-frame badge pairing and torso estimates for live and recorded frames."""
 from __future__ import annotations
 
 import argparse
@@ -15,9 +15,10 @@ from .scan import IMAGES, read_image, save_image
 from .skull import Badge, _pattern, detect as detect_red
 
 
-def drop_ratio(gap: int, height: int) -> float:
-    """Median chest offset / span at small, medium and capped HUD sizes."""
-    return float(np.interp(gap * 1440 / height, [210, 300, 453], [.22, .32, .37]))
+def torso_drop(gap: int, screen_height: int) -> float:
+    """Power fit in full-screen pixel units. Cropping is not resizing."""
+    scale = screen_height / 1440.0
+    return scale * 45.56 * (gap / (200.0 * scale)) ** 1.657
 
 
 @dataclass(frozen=True)
@@ -28,6 +29,7 @@ class BadgePair:
     blue_diameter: int
     blue_score: float
     image_height: int
+    screen_height: int
 
     @property
     def bar_y(self) -> int:
@@ -40,7 +42,7 @@ class BadgePair:
     @property
     def torso_y(self) -> int | None:
         gap = self.blue_x - self.red.x
-        y = round(self.bar_y + gap * drop_ratio(gap, self.image_height))
+        y = round(self.bar_y + torso_drop(gap, self.screen_height))
         return y if 0 <= y < self.image_height else None
 
 
@@ -95,13 +97,17 @@ def _best_blue(frame: np.ndarray, red: Badge) -> tuple[int, int, int, float] | N
 
 
 def detect_pairs(frame: np.ndarray, red_threshold: float = .79,
-                 blue_threshold: float = .64) -> list[BadgePair]:
-    """Return one-to-one pairs from a full BGR frame; coordinates are in source pixels."""
+                 blue_threshold: float = .64, *, screen_height: int | None = None) -> list[BadgePair]:
+    """Return BGR frame-local pairs. Pass the original display height for crops."""
+    if screen_height is None:
+        screen_height = frame.shape[0]
+    if screen_height < frame.shape[0] or screen_height <= 0:
+        raise ValueError("屏幕高度不能小于采集高度")
     candidates = []
     for red in detect_red(frame, red_threshold):
         blue = _best_blue(frame, red)
         if blue and blue[3] >= blue_threshold:
-            candidates.append(BadgePair(red, *blue, frame.shape[0]))
+            candidates.append(BadgePair(red, *blue, frame.shape[0], screen_height))
 
     accepted: list[BadgePair] = []
     for pair in sorted(candidates, key=lambda item: item.blue_score, reverse=True):
@@ -113,6 +119,16 @@ def detect_pairs(frame: np.ndarray, red_threshold: float = .79,
         if not duplicate:
             accepted.append(pair)
     return sorted(accepted, key=lambda item: (item.bar_y, item.torso_x))
+
+
+def live_points(buffer, width, height, screen_height, red_threshold, blue_threshold):
+    """Synchronous native bridge. Never retain the DXGI buffer past this call."""
+    pixels = np.frombuffer(buffer, dtype=np.uint8).reshape(height, width, 4)
+    bgr = cv2.cvtColor(pixels, cv2.COLOR_BGRA2BGR)
+    hits = detect_pairs(bgr, red_threshold, blue_threshold, screen_height=screen_height)
+    return [(pair.torso_x, y, min(pair.red.score, pair.blue_score),
+             pair.red.x, pair.red.y, pair.blue_x, pair.blue_y)
+            for pair in hits if (y := pair.torso_y) is not None]
 
 
 def _annotate(frame: np.ndarray, pairs: list[BadgePair]) -> np.ndarray:
@@ -242,7 +258,7 @@ def scan_video(source: Path, output: Path, every: int, max_examples: int,
                "in_frame_estimates": sum(p.torso_y is not None for _, group in hits for p in group),
                "example_images": examples, "red_threshold": red_threshold,
                "blue_threshold": blue_threshold,
-               "torso_estimate": "bar midpoint + vertical span-scaled offset; geometric estimate only"}
+               "torso_estimate": "power fit: 45.56 * (gap1440/200)^1.657, scaled by image height"}
     (output / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(summary, ensure_ascii=False, indent=2))
 

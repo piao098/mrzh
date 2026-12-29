@@ -1,7 +1,6 @@
 #include "core.hpp"
 #include <algorithm>
 #include <cmath>
-#include <limits>
 
 namespace mrzh {
 float iou(const Detection& a, const Detection& b) {
@@ -41,56 +40,77 @@ std::optional<Detection> select_target(const std::vector<Detection>& detections,
   }
   return best ? std::optional<Detection>(*best) : std::nullopt;
 }
-bool should_close_from_escape(bool binding,bool escape_down,bool panel_foreground,bool release_required){return !binding&&escape_down&&panel_foreground&&!release_required;}
-
-PDController::PDController(float kp, float kd, float max_output, float deadzone)
-  : kp_(kp), kd_(kd), max_output_(max_output), deadzone_(deadzone) {}
-float PDController::step(float error, float dt) {
-  dt = std::max(dt, 0.001F);
-  if (std::abs(error) <= deadzone_) { previous_error_ = error; return 0; }
-  const float derivative = previous_error_ ? (error-*previous_error_)/dt : 0;
-  previous_error_ = error;
-  return std::clamp(kp_*error + kd_*derivative, -max_output_, max_output_);
+namespace {
+constexpr std::array<int,512> kAimmyPermutation{
+151,160,137,91,90,15,131,13,201,95,96,53,194,233,7,225,140,36,103,30,69,142,8,99,37,240,21,10,23,190,6,148,
+247,120,234,75,0,26,197,62,94,252,219,203,117,35,11,32,57,177,33,88,237,149,56,87,174,20,125,136,171,168,68,175,
+74,165,71,134,139,48,27,166,77,146,158,231,83,111,229,122,60,211,133,230,220,105,92,41,55,46,245,40,244,102,143,54,
+65,25,63,161,1,216,80,73,209,76,132,187,208,89,18,169,200,196,135,130,116,188,159,86,164,100,109,198,173,186,3,64,
+52,217,226,250,124,123,5,202,38,147,118,126,255,82,85,212,207,206,59,227,47,16,58,17,182,189,28,42,223,183,170,213,
+119,248,152,2,44,154,163,70,221,153,101,155,167,43,172,9,129,22,39,253,19,98,108,110,79,113,224,232,178,185,112,104,
+218,246,97,228,251,34,242,193,238,210,144,12,191,179,162,241,81,51,145,235,249,14,239,107,49,192,214,31,181,199,106,157,
+184,84,204,176,115,121,50,45,127,4,150,254,138,236,205,93,222,114,67,29,24,72,243,141,128,195,78,66,215,61,156,180,
+151,160,137,91,90,15,131,13,201,95,96,53,194,233,7,225,140,36,103,30,69,142,8,99,37,240,21,10,23,190,6,148,
+247,120,234,75,0,26,197,62,94,252,219,203,117,35,11,32,57,177,33,88,237,149,56,87,174,20,125,136,171,168,68,175,
+74,165,71,134,139,48,27,166,77,146,158,231,83,111,229,122,60,211,133,230,220,105,92,41,55,46,245,40,244,102,143,54,
+65,25,63,161,1,216,80,73,209,76,132,187,208,89,18,169,200,196,135,130,116,188,159,86,164,100,109,198,173,186,3,64,
+52,217,226,250,124,123,5,202,38,147,118,126,255,82,85,212,207,206,59,227,47,16,58,17,182,189,28,42,223,183,170,213,
+119,248,152,2,44,154,163,70,221,153,101,155,167,43,172,9,129,22,39,253,19,98,108,110,79,113,224,232,178,185,112,104,
+218,246,97,228,251,34,242,193,238,210,144,12,191,179,162,241,81,51,145,235,249,14,239,107,49,192,214,31,181,199,106,157,
+184,84,204,176,115,121,50,45,127,4,150,254,138,236,205,93,222,114,67,29,24,72,243,141,128,195,78,66,215,61,156,180};
+double fade(double t){return t*t*t*(t*(t*6-15)+10);}
+double lerp(double a,double b,double t){return a+t*(b-a);}
+double grad(int hash,double x,double y){const int h=hash&15;const double u=h<8?x:y;const double v=h<4?y:(h==12||h==14?x:0);return ((h&1)==0?u:-u)+((h&2)==0?v:-v);}
+double noise(double x,double y){const int xi=static_cast<int>(std::floor(x))&255,yi=static_cast<int>(std::floor(y))&255;x-=std::floor(x);y-=std::floor(y);const double u=fade(x),v=fade(y);const int a=kAimmyPermutation[xi]+yi,aa=kAimmyPermutation[a],ab=kAimmyPermutation[a+1],b=kAimmyPermutation[xi+1]+yi,ba=kAimmyPermutation[b],bb=kAimmyPermutation[b+1];return lerp(lerp(grad(kAimmyPermutation[aa],x,y),grad(kAimmyPermutation[ba],x-1,y),u),lerp(grad(kAimmyPermutation[ab],x,y-1),grad(kAimmyPermutation[bb],x-1,y-1),u),v);}
 }
-void PDController::configure(float kp,float kd,float max_output,float deadzone){kp_=kp;kd_=kd;max_output_=max_output;deadzone_=deadzone;}
-void PDController::reset(){previous_error_.reset();}
 
-ResponseController::ResponseController(float response_ms,float pixels_per_count,float adaptation,float max_output,float deadzone,float output_scale)
-  :response_ms_(response_ms),configured_pixels_per_count_(pixels_per_count),adaptation_(adaptation),max_output_(max_output),deadzone_(deadzone),output_scale_(output_scale),estimated_pixels_per_count_(pixels_per_count){}
-void ResponseController::configure(float response_ms,float pixels_per_count,float adaptation,float max_output,float deadzone,float output_scale){
-  response_ms_=std::clamp(response_ms,10.0F,200.0F);const float next_pixels_per_count=std::clamp(pixels_per_count,0.05F,8.0F);adaptation_=std::clamp(adaptation,0.0F,1.0F);max_output_=std::max(1.0F,max_output);deadzone_=std::max(0.0F,deadzone);output_scale_=std::clamp(output_scale,0.05F,2.0F);
-  if(!std::isfinite(estimated_pixels_per_count_)||std::abs(next_pixels_per_count-configured_pixels_per_count_)>0.0001F){estimated_pixels_per_count_=next_pixels_per_count;previous_error_.reset();pending_counts_.clear();calibrated_=false;}configured_pixels_per_count_=next_pixels_per_count;
-}
-float ResponseController::step(float error,float dt,int previous_applied_count){
-  dt=std::clamp(dt,0.001F,0.05F);
-  for(auto& pending:pending_counts_)pending.age+=dt;
-  if(std::abs(previous_applied_count)>=3)pending_counts_.push_back({static_cast<float>(previous_applied_count),0.0F});
-  if(previous_error_){
-    const float observed_shift=*previous_error_-error;
-    int best_index=-1;float best_score=std::numeric_limits<float>::max(),best_observed=0;
-    if(std::abs(observed_shift)>=1.0F){
-      for(size_t index=0;index<pending_counts_.size();++index){
-        const auto& pending=pending_counts_[index];if(observed_shift*pending.count<=0)continue;
-        const float observed=observed_shift/pending.count;if(observed<0.05F||observed>8.0F)continue;
-        const float score=std::abs(std::log(observed/std::max(0.05F,estimated_pixels_per_count_)));
-        if(score<best_score){best_score=score;best_index=static_cast<int>(index);best_observed=observed;}
-      }
-    }
-    if(best_index>=0){const float rate=calibrated_?std::min(adaptation_,0.50F):std::min(std::max(adaptation_,0.25F),0.65F);estimated_pixels_per_count_=std::clamp(estimated_pixels_per_count_*(1.0F-rate)+best_observed*rate,0.05F,8.0F);pending_counts_.erase(pending_counts_.begin()+best_index);calibrated_=true;}
+AimmyPointerMotion::AimmyPointerMotion(AimmyPath path,float sensitivity,bool ema_enabled,float ema_smoothing,float exponential_edge_boost,float exponential_min_speed):path_(path),sensitivity_(sensitivity),ema_smoothing_(ema_smoothing),exponential_edge_boost_(exponential_edge_boost),exponential_min_speed_(exponential_min_speed),ema_enabled_(ema_enabled){configure(path,sensitivity,ema_enabled,ema_smoothing,exponential_edge_boost,exponential_min_speed);}
+void AimmyPointerMotion::configure(AimmyPath path,float sensitivity,bool ema_enabled,float ema_smoothing,float exponential_edge_boost,float exponential_min_speed){if(path_!=path){reset();path_=path;}sensitivity_=std::clamp(sensitivity,0.01F,1.0F);ema_enabled_=ema_enabled;ema_smoothing_=std::clamp(ema_smoothing,0.01F,1.0F);exponential_edge_boost_=std::clamp(exponential_edge_boost,1.0F,100.0F);exponential_min_speed_=std::clamp(exponential_min_speed,0.0F,10.0F);}
+std::array<float,2> AimmyPointerMotion::command(AimmyPath path,float x,float y,float sensitivity,float,float exponential_min_speed){
+  const double progress=1.0-std::clamp(static_cast<double>(sensitivity),0.01,1.0);
+  if(path==AimmyPath::linear)return {static_cast<float>(x*progress),static_cast<float>(y*progress)};
+  if(path==AimmyPath::exponential||path==AimmyPath::axis_exponential){
+    const double t=progress+0.2,factor=t*t*t;
+    const double floor=path==AimmyPath::exponential?std::clamp(static_cast<double>(exponential_min_speed),0.0,10.0):0.0;
+    const auto component=[&](double error){
+      const double raw=error*factor,minimum=std::min(std::abs(error),floor);
+      return static_cast<float>(std::abs(raw)<minimum?std::copysign(minimum,error):raw);
+    };
+    return {component(x),component(y)};
   }
-  pending_counts_.erase(std::remove_if(pending_counts_.begin(),pending_counts_.end(),[](const PendingCount& value){return value.age>0.05F;}),pending_counts_.end());
-  previous_error_=error;
-  float pending_count=0;for(const auto& pending:pending_counts_)pending_count+=pending.count;
-  const float effective_error=error-pending_count*estimated_pixels_per_count_;
-  if(std::abs(error)<=deadzone_&&std::abs(effective_error)<=deadzone_)return 0;
-  const float response_seconds=std::max(0.01F,response_ms_*0.001F);
-  const float base_fraction=1.0F-std::exp(-5.3F*dt/response_seconds);
-  const float frame_fraction=std::clamp(base_fraction*output_scale_,0.01F,1.0F);
-  float raw_count=effective_error*frame_fraction/std::max(0.05F,estimated_pixels_per_count_);
-  if(!calibrated_){const float pending_pixels=std::abs(pending_count*estimated_pixels_per_count_);const float allowed_pending_pixels=std::max(4.0F,std::abs(error)*0.25F);const float available_pixels=std::max(0.0F,allowed_pending_pixels-pending_pixels);const float available_count=available_pixels/std::max(0.05F,estimated_pixels_per_count_);raw_count=std::clamp(raw_count,-available_count,available_count);}
-  return std::clamp(raw_count,-max_output_,max_output_);
+  if(path==AimmyPath::perlin_noise){const double base_x=x*progress,base_y=y*progress,noise_x=noise(progress*0.5,0)*20,noise_y=noise(progress*0.5,100)*20;double perpendicular_x=-y,perpendicular_y=x;const double length=std::hypot(perpendicular_x,perpendicular_y);if(length>0){perpendicular_x/=length;perpendicular_y/=length;}return {static_cast<float>(base_x+perpendicular_x*noise_x+noise_y*0.3),static_cast<float>(base_y+perpendicular_y*noise_x+noise_y*0.3)};}
+  const double factor=progress*progress*(3.0-2.0*progress);return {static_cast<float>(x*factor),static_cast<float>(y*factor)};
 }
-void ResponseController::reset(){previous_error_.reset();pending_counts_.clear();}
+int AimmyPointerMotion::Axis::step(float command,float error,int jitter,float smoothing,float frames){
+  const int current_direction=(error>0)-(error<0);if(std::abs(error)<=0.5F){reset();return 0;}const double magnitude=std::abs(static_cast<double>(error));if(current_direction!=direction){reset();direction=current_direction;}if(frames==0)return 0;
+  const double speed=std::clamp(static_cast<double>(command)*current_direction,0.0,magnitude);if(filtered==0||speed==0||smoothing>=1)filtered=speed;else filtered+=(1-std::pow(1-std::clamp(static_cast<double>(smoothing),0.0,1.0),frames))*(speed-filtered);
+  const int jitter_limit=static_cast<int>(std::abs(filtered)/2);jitter=std::clamp(jitter,-jitter_limit,jitter_limit);const double adjusted=std::clamp(filtered+current_direction*jitter,0.0,magnitude);const double delta=frames==1?adjusted:magnitude*(1-std::pow(1-adjusted/magnitude,frames));const double output_limit=std::floor(magnitude+0.5);const double desired=std::min(std::min(output_limit,std::max(1.0,150.0*frames)),delta+remainder);const int output=static_cast<int>(desired);remainder=desired-output;return current_direction*output;
+}
+std::array<int,2> AimmyPointerMotion::step(float target_x,float target_y,float observed_x,float observed_y,float dt,int jitter_x,int jitter_y){
+  const float frames=has_previous_?std::clamp(60.0F*std::max(0.0F,dt),0.0F,4.0F):1.0F;
+  has_previous_=true;
+  const auto value=command(path_,target_x,target_y,sensitivity_,exponential_edge_boost_,exponential_min_speed_);
+  const float smoothing=ema_enabled_?ema_smoothing_:1.0F;
+  std::array<int,2> output{x_.step(value[0],observed_x,jitter_x,smoothing,frames),
+                           y_.step(value[1],observed_y,jitter_y,smoothing,frames)};
+  if(path_==AimmyPath::exponential||path_==AimmyPath::axis_exponential){
+    const auto boost=[&](int delta,double distance){
+      const double t=std::clamp(distance/160.0,0.0,1.0);
+      const double gain=1.0+(exponential_edge_boost_-1.0)*t*t*(3.0-2.0*t);
+      return std::clamp(static_cast<int>(std::lround(delta*gain)),-600,600);
+    };
+    if(path_==AimmyPath::axis_exponential){
+      // A large error on one axis must not amplify noise on the other.
+      output[0]=boost(output[0],std::abs(target_x));
+      output[1]=boost(output[1],std::abs(target_y));
+    }else{
+      const double radius=std::hypot(target_x,target_y);
+      for(auto& axis:output)axis=boost(axis,radius);
+    }
+  }
+  return output;
+}
+void AimmyPointerMotion::reset(){has_previous_=false;x_.reset();y_.reset();}
 
 std::optional<Detection> TargetLock::select(const std::vector<Detection>& detections,float center_x,float center_y,int preferred_class,bool enabled,float radius,int lost_tolerance){
   if(!enabled){reset();return select_target(detections,center_x,center_y,preferred_class);}
@@ -135,7 +155,6 @@ std::array<float,2> KalmanTracker::update(float mx, float my, float dt_value) {
   for(int i=0;i<4;++i) for(int j=0;j<4;++j) covariance_[i][j]=old[i][j]-gain[i][0]*old[0][j]-gain[i][1]*old[1][j];
   return {static_cast<float>(state_[0]), static_cast<float>(state_[1])};
 }
-bool ToggleLatch::update(bool key_down){const bool changed=key_down&&!previous_down_;if(changed)enabled_=!enabled_;previous_down_=key_down;return changed;}
 std::array<int,2> RelativeMotionAccumulator::step(float x,float y,float scale,float max_step){
   const float limit=std::max(0.0F,max_step),gain=std::max(0.0F,scale);
   remainder_x_+=std::clamp(x*gain,-limit,limit);remainder_y_+=std::clamp(y*gain,-limit,limit);

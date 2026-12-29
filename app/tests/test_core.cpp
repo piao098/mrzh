@@ -1,26 +1,143 @@
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
+#include <atomic>
 #include <cassert>
 #include <algorithm>
 #include <cmath>
-#include <deque>
 #include <iostream>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
+#include <thread>
+#include <windows.h>
 #include "config.hpp"
 #include "core.hpp"
+#include "hotkey.hpp"
+#include "mouse_output.hpp"
 int main(){
+  for(float fps:{30.F,60.F}){
+    mrzh::AimmyPointerMotion split(mrzh::AimmyPath::axis_exponential,0.8F,true,0.5F,9.9F,2.F);
+    mrzh::AimmyPointerMotion legacy(mrzh::AimmyPath::exponential,0.8F,true,0.5F,9.9F,2.F);
+    mrzh::RelativeMotionAccumulator old_out,new_out;
+    int old_noise=0,new_noise=0,travel=0;
+    for(int i=0;i<60;++i){
+      const float y=i%2?2.F:-2.F;
+      const auto raw=legacy.step(160,y,160,y,1.F/fps);
+      const auto next=split.step(160,y,160,y,1.F/fps);
+      const auto a=old_out.step(raw[0],raw[1]*0.74F,1,200);
+      const auto b=new_out.step(next[0],next[1]*0.74F,1,200);
+      assert(a[0]==b[0]&&a[0]>0&&b[1]==0);
+      travel+=b[0];old_noise+=std::abs(a[1]);new_noise+=std::abs(b[1]);
+    }
+    assert(old_noise==840&&new_noise==0);
+    split.reset();int small=0;
+    for(int i=0;i<20;++i)small+=split.step(2,0,2,0,1.F/fps)[0];
+    assert(small>0);
+    split.configure(mrzh::AimmyPath::exponential,0.8F,true,0.5F,9.9F,2.F);
+    assert(split.step(2,0,2,0,1.F/fps)[0]==2);
+    split.configure(mrzh::AimmyPath::axis_exponential,0.8F,true,0.5F,9.9F,2.F);
+    assert(split.step(2,0,2,0,1.F/fps)[0]==0);
+    std::cout<<"split fps="<<fps<<" abs_y="<<old_noise<<" -> "<<new_noise<<" same_x="<<travel<<" sustained_2px="<<small<<'\n';
+  }
+  {
+    static std::array<bool,256> keys{};
+    auto read=[](int vk){return keys.at(vk);};
+    mrzh::Hotkey key(VK_XBUTTON1,read);
+    keys[VK_XBUTTON1]=true;
+    assert(!key.refresh().presses&&!key.enabled()); // already held at launch
+    keys[VK_XBUTTON1]=false;
+    keys[VK_LBUTTON]=true;
+    for(int i=0;i<1000;++i)assert(!key.refresh().presses&&!key.enabled());
+    keys[VK_XBUTTON1]=true;
+    key.sample();
+    assert(key.refresh().presses==1&&key.enabled());
+    for(int i=0;i<1000;++i)assert(!key.refresh().presses&&key.enabled());
+    keys[VK_XBUTTON1]=false;
+    assert(!key.refresh().presses&&key.enabled());
+    auto tap=[&]{keys[key.key()]=true;key.sample();keys[key.key()]=false;key.sample();};
+    tap();assert(key.refresh().presses==1&&!key.enabled());
+    tap();tap();assert(key.refresh().presses==2&&!key.enabled());
+    tap(); // discard pending activity when rebinding
+    key.begin_capture();
+    assert(!key.poll_capture()&&key.capturing());
+    keys[VK_LBUTTON]=false;
+    assert(!key.poll_capture());
+    keys[VK_XBUTTON2]=true;
+    assert(key.poll_capture()==VK_XBUTTON2&&!key.capturing());
+    assert(!key.refresh().presses&&!key.enabled());
+    keys[VK_XBUTTON2]=false;key.sample();
+    keys[VK_XBUTTON2]=true;assert(key.refresh().presses==1&&key.enabled());
+    keys[VK_XBUTTON2]=false;
+    for(int reserved:{VK_ESCAPE,VK_F12}){
+      key.begin_capture();key.poll_capture();keys[reserved]=true;
+      assert(!key.poll_capture()&&!key.capturing()&&key.key()==VK_XBUTTON2);
+      keys[reserved]=false;
+      assert(key.refresh().stop==(reserved==VK_F12)&&!key.enabled());
+    }
+    key.sample();tap();assert(key.refresh().presses==1&&key.enabled());
+    keys[VK_XBUTTON2]=true;key.sample();
+    keys[VK_F12]=true;key.sample();keys[VK_F12]=false;
+    const auto stopped=key.refresh();
+    assert(stopped.stop&&!stopped.presses&&!key.enabled());
+    assert(!key.refresh().stop&&!key.enabled());
+    keys[VK_XBUTTON2]=false;key.sample();tap();assert(key.refresh().presses==1&&key.enabled());
+    std::cout<<"Input passed: pre-held, 1000 left-only, 1000 held, tap, double tap, rebind, Esc, F12 latch\n";
+  }
+  // Replay a Role detection from the 480px crop of reviewed frame v02_f001892.
+  {
+    const mrzh::Detection role{64.89F,90.61F,194.30F,418.78F,0.80561F,1};
+    static bool pressed=false;
+    mrzh::Hotkey side(VK_XBUTTON1,[](int vk){return vk==VK_XBUTTON1&&pressed;});
+    mrzh::TargetLock selection;
+    mrzh::AimmyPointerMotion path(mrzh::AimmyPath::exponential,0.8F,true,0.5F,9.9F,2.0F);
+    std::atomic_bool in_game{true};
+    mrzh::MouseOutput simulated([]{return mrzh::WindowTarget{1,2560,1440};},
+      [&](std::uintptr_t){return in_game.load();},[](int dx,int dy){assert(dx<0&&dy>0);return 1U;});
+    simulated.configure(1,200);
+    auto tick=[&](bool held,const std::vector<mrzh::Detection>& boxes){
+      pressed=held;
+      if(side.refresh().presses){selection.reset();path.reset();simulated.reset();}
+      auto target=selection.select(boxes,240,240,1,true,200);
+      if(!side.enabled()||!target){simulated.reset();return;}
+      const float x=target->center_x()-240,y=target->center_y()-240;
+      const auto move=path.step(x,y,x,y,1.0F/60,0,0);
+      assert(simulated.move(static_cast<float>(move[0]),move[1]*0.74F)==mrzh::MouseMoveResult::queued);
+      for(int n=0;n<250&&simulated.snapshot().pending;++n)std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    };
+    tick(false,{role});tick(true,{});
+    assert(simulated.snapshot().queued_count==0);
+    tick(true,{role});
+    assert(simulated.snapshot().sent_count==1);
+    tick(false,{role});
+    assert(simulated.snapshot().sent_count==2);
+    in_game=false;tick(false,{role});
+    assert(simulated.snapshot().sent_count==2&&simulated.snapshot().last_error==ERROR_NOT_READY);
+    in_game=true;tick(true,{role});tick(false,{role});
+    assert(!side.enabled()&&simulated.snapshot().queued_count==3);
+    std::cout<<"Role replay passed: toggle, no target, release stays on, foreground guard, second press off\n";
+  }
   const mrzh::Detection a{0,0,10,10,0.9F,0}, b{1,1,11,11,0.8F,0}, body{0,0,10,10,0.95F,1};
   assert(mrzh::nms({a,b,body},0.4F).size()==2);
   auto selected=mrzh::select_target({body,a},5,5,0); assert(selected&&selected->class_id==0);
-  assert(mrzh::should_close_from_escape(false,true,true,false));assert(!mrzh::should_close_from_escape(false,true,false,false));assert(!mrzh::should_close_from_escape(true,true,true,false));assert(!mrzh::should_close_from_escape(false,true,true,true));
-  mrzh::PDController controller(0.3F,0.1F,20,1); assert(std::abs(controller.step(100,0.016F))<=20);
-  int worst_response_frames=0;for(const float plant_gain:{0.5F,1.0F,1.5F})for(const int delay_frames:{0,1,2,3}){mrzh::ResponseController fast(15,0.5F,0.5F,400,1.5F,1);float error=320;int applied=0,frames=0;std::deque<int> delayed(static_cast<size_t>(delay_frames),0);for(;frames<24&&std::abs(error)>1.5F;++frames){const float raw=fast.step(error,0.006F,applied);applied=static_cast<int>(std::clamp(raw,-160.0F,160.0F));int plant_input=applied;if(delay_frames>0){delayed.push_back(applied);plant_input=delayed.front();delayed.pop_front();}error-=plant_gain*plant_input;}std::cout<<"response gain="<<plant_gain<<" delay="<<delay_frames<<" frames="<<frames<<" error="<<error<<'\n';assert(std::abs(error)<=1.5F);worst_response_frames=std::max(worst_response_frames,frames);}
+  mrzh::AimmyPointerMotion controller(mrzh::AimmyPath::cubic_bezier,0.8F,false,0.5F);auto motion_first=controller.step(100,50,100,50,0.016F);auto motion_second=controller.step(100,50,100,50,0.016F);assert(motion_first[0]>=0&&motion_first[1]>=0&&motion_second[0]>=0&&motion_second[1]>=0);controller.reset();auto reversed=controller.step(-100,0,-100,0,0.016F);assert(reversed[0]<=0);
+  mrzh::AimmyPointerMotion exponential(mrzh::AimmyPath::exponential,0.8F,false,0.5F,8.0F,2.0F);auto near_step=exponential.step(10,0,10,0,0.016F);exponential.reset();auto edge_step=exponential.step(160,0,160,0,0.016F);assert(near_step[0]>=2&&edge_step[0]>=60&&edge_step[0]>near_step[0]);mrzh::AimmyPointerMotion extreme(mrzh::AimmyPath::exponential,0.8F,false,0.5F,100.0F,2.0F);auto extreme_edge=extreme.step(160,0,160,0,0.016F);assert(extreme_edge[0]>=500&&extreme_edge[0]<=600);
   mrzh::TargetLock lock;const mrzh::Detection first{190,190,210,210,0.9F,0},other{490,190,510,210,0.9F,0};auto locked=lock.select({first,other},320,200,0,true,120);assert(locked&&locked->center_x()==200);const mrzh::Detection moved{220,190,240,210,0.9F,0},center_decoy{300,190,320,210,0.8F,0};locked=lock.select({moved,center_decoy},320,200,0,true,120);assert(locked&&locked->center_x()==230);
   mrzh::KalmanTracker tracker(18,12); tracker.update(100,100,0.016F); auto point=tracker.update(102,101,0.016F); assert(std::isfinite(point[0])&&std::isfinite(point[1]));
-  mrzh::ToggleLatch toggle;assert(!toggle.enabled());assert(toggle.update(true)&&toggle.enabled());assert(!toggle.update(true)&&toggle.enabled());assert(!toggle.update(false)&&toggle.enabled());assert(toggle.update(true)&&!toggle.enabled());
-  mrzh::RelativeMotionAccumulator motion;auto limited=motion.step(100,-100,1,12);assert(limited[0]==12&&limited[1]==-12);motion.reset();auto fractional=motion.step(1,1,0.4F,12);assert(fractional[0]==0&&fractional[1]==0);fractional=motion.step(1,1,0.4F,12);assert(fractional[0]==0&&fractional[1]==0);fractional=motion.step(1,1,0.4F,12);assert(fractional[0]==1&&fractional[1]==1);
+  {
+    static std::atomic_int samples{0};
+    mrzh::Hotkey keyboard(VK_F8,[](int vk){return vk==VK_F8&&samples.fetch_add(1)==1;});
+    keyboard.start_sampling();
+    for(int n=0;n<500&&samples.load()<3;++n)std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    assert(samples.load()>=3&&keyboard.refresh().presses==1&&keyboard.enabled());
+  }
+  mrzh::RelativeMotionAccumulator motion;auto limited=motion.step(100,-100,1,12);assert(limited[0]==12&&limited[1]==-12);motion.reset();auto maximum=motion.step(700,-700,1,600);assert(maximum[0]==600&&maximum[1]==-600);motion.reset();auto fractional=motion.step(1,1,0.4F,12);assert(fractional[0]==0&&fractional[1]==0);fractional=motion.step(1,1,0.4F,12);assert(fractional[0]==0&&fractional[1]==0);fractional=motion.step(1,1,0.4F,12);assert(fractional[0]==1&&fractional[1]==1);
+  std::mutex sent_mutex;std::vector<std::array<int,2>> sent;
+  {std::atomic_bool foreground{true};mrzh::MouseOutput output([]{return mrzh::WindowTarget{1,800,600};},[&](std::uintptr_t handle){return foreground.load()&&handle==1;},[&](int x,int y){std::scoped_lock lock(sent_mutex);sent.push_back({x,y});return 1U;});output.configure(1,20);assert(output.move(12,-7)==mrzh::MouseMoveResult::queued);for(int i=0;i<100&&output.snapshot().sent_count==0;++i)std::this_thread::sleep_for(std::chrono::milliseconds(2));auto state=output.snapshot();assert(state.sent_count==1&&state.failed_count==0&&state.target_window==1&&state.last_send_count==1&&state.last_sent[0]==12&&state.last_sent[1]==-7);foreground=false;assert(output.move(5,2)==mrzh::MouseMoveResult::queued);for(int i=0;i<100&&output.snapshot().failed_count==0;++i)std::this_thread::sleep_for(std::chrono::milliseconds(2));state=output.snapshot();assert(state.failed_count==1&&state.last_error==ERROR_NOT_READY&&state.last_sent[0]==0&&state.last_sent[1]==0);}
+  {std::scoped_lock lock(sent_mutex);assert(sent.size()==1&&sent[0][0]==12&&sent[0][1]==-7);}
+  {mrzh::MouseOutput background([]{return mrzh::WindowTarget{2,800,600};},[](std::uintptr_t){return false;},[](int,int){assert(false);return 0U;});background.configure(1,20);assert(background.move(4,3)==mrzh::MouseMoveResult::queued);for(int i=0;i<100&&background.snapshot().failed_count==0;++i)std::this_thread::sleep_for(std::chrono::milliseconds(2));const auto state=background.snapshot();assert(state.failed_count==1&&state.sent_count==0&&state.last_error==ERROR_NOT_READY&&state.target_window==2);}
+  {mrzh::MouseOutput missing([]{return mrzh::WindowTarget{};},[](std::uintptr_t){assert(false);return false;},[](int,int){assert(false);return 0U;});missing.configure(1,20);assert(missing.move(4,3)==mrzh::MouseMoveResult::queued);for(int i=0;i<100&&missing.snapshot().failed_count==0;++i)std::this_thread::sleep_for(std::chrono::milliseconds(2));const auto state=missing.snapshot();assert(state.failed_count==1&&state.sent_count==0&&state.last_error==ERROR_NOT_FOUND);}
+  {mrzh::MouseOutput denied([]{return mrzh::WindowTarget{3,800,600};},[](std::uintptr_t){return true;},[](int,int){SetLastError(ERROR_ACCESS_DENIED);return 0U;});denied.configure(1,20);assert(denied.move(4,3)==mrzh::MouseMoveResult::queued);for(int i=0;i<100&&denied.snapshot().failed_count==0;++i)std::this_thread::sleep_for(std::chrono::milliseconds(2));const auto state=denied.snapshot();assert(state.failed_count==1&&state.sent_count==0&&state.last_error==ERROR_ACCESS_DENIED);}
   const std::filesystem::path config_path="mrzh_test_config.ini";{std::ofstream seed(config_path);seed<<"[model]\nconfidence = 0.45\n";}mrzh::Config config(config_path.string());config.set("model","confidence","0.61");config.set("control","kp_x","0.33");config.set("hotkey","key","119");config.save(config_path.string());mrzh::Config loaded(config_path.string());assert(std::abs(loaded.get_float("model","confidence",0)-0.61F)<0.001F);assert(std::abs(loaded.get_float("control","kp_x",0)-0.33F)<0.001F);assert(loaded.get_int("hotkey","key",0)==119);std::filesystem::remove(config_path);
-  std::cout<<"mrzh_core_tests passed; worst_response_frames="<<worst_response_frames<<" at 6ms/frame\n";
+  std::cout<<"mrzh_core_tests passed; Aimmy pointer-motion checks passed\n";
 }

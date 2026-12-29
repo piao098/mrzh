@@ -3,13 +3,14 @@ from __future__ import annotations
 import argparse
 import configparser
 import json
+import random
 import time
 from pathlib import Path
 
 import cv2
 import numpy as np
 
-from .core import KalmanTracker, PDController, select_target
+from .core import AimmyPointerMotion, KalmanTracker, select_target
 from .detector import Detector
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,11 +34,11 @@ def draw(frame, detections, target, predicted, control):
         cv2.circle(result, tuple(map(int, target.center)), 6, (0, 0, 255), 2)
     if predicted is not None:
         cv2.circle(result, tuple(map(int, predicted)), 5, (255, 0, 255), 2)
-    cv2.putText(result, f"PD sim: {control[0]:.1f}, {control[1]:.1f}", (10, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
+    cv2.putText(result, f"Aimmy sim: {control[0]:.1f}, {control[1]:.1f}", (10, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
     return result
 
 
-def process_frame(frame, detector, tracker, controller_x, controller_y, previous_time):
+def process_frame(frame, detector, tracker, controller, previous_time, jitter=0, y_rate_multiplier=1.0, max_speed=200.0):
     now = time.perf_counter()
     dt = max(now - previous_time, 1e-3)
     detections, inference_ms = detector.infer(frame)
@@ -46,7 +47,11 @@ def process_frame(frame, detector, tracker, controller_x, controller_y, previous
     predicted, control = None, (0.0, 0.0)
     if target is not None:
         predicted = tracker.update(target.center, dt)
-        control = (controller_x.step(predicted[0] - center[0], dt), controller_y.step(predicted[1] - center[1], dt))
+        error = (target.center[0] - center[0], target.center[1] - center[1])
+        noise = (random.randint(-jitter, jitter), random.randint(-jitter, jitter)) if jitter > 0 else (0, 0)
+        raw_control = controller.step(error, error, dt, noise)
+        limit = float(np.clip(max_speed, 1.0, 600.0))
+        control = (float(np.clip(raw_control[0], -limit, limit)), float(np.clip(raw_control[1] * np.clip(y_rate_multiplier, 0.1, 2.0), -limit, limit)))
     return detections, target, predicted, control, inference_ms, now
 
 
@@ -61,9 +66,10 @@ def main() -> int:
     config = load_config(Path(args.config))
     detector = Detector(ROOT / config.get("model", "path"), config.getint("model", "input_size"), config.getfloat("model", "confidence"), config.getfloat("model", "iou"))
     tracker = KalmanTracker(config.getfloat("tracking", "process_noise"), config.getfloat("tracking", "measurement_noise"))
-    max_output, deadzone = config.getfloat("control", "max_output"), config.getfloat("control", "deadzone")
-    controller_x = PDController(config.getfloat("control", "kp_x"), config.getfloat("control", "kd_x"), max_output, deadzone)
-    controller_y = PDController(config.getfloat("control", "kp_y"), config.getfloat("control", "kd_y"), max_output, deadzone)
+    controller = AimmyPointerMotion(config.getfloat("control", "aimmy_sensitivity", fallback=0.8), config.getboolean("control", "ema_enabled", fallback=False), config.getfloat("control", "ema_smoothing", fallback=0.5), config.get("control", "movement_path", fallback="cubic_bezier"), config.getfloat("control", "exponential_edge_boost", fallback=8.0), config.getfloat("control", "exponential_min_speed", fallback=2.0))
+    jitter = config.getint("control", "mouse_jitter", fallback=4)
+    y_rate_multiplier = config.getfloat("control", "y_rate_multiplier", fallback=1.0)
+    max_speed = config.getfloat("control", "max_speed", fallback=200.0)
     print(json.dumps({"provider": detector.provider, "output_enabled": False}))
     count, previous_time, writer = 0, time.perf_counter(), None
 
@@ -75,7 +81,7 @@ def main() -> int:
             region = {"left": monitor["left"] + (monitor["width"] - width) // 2, "top": monitor["top"] + (monitor["height"] - height) // 2, "width": width, "height": height}
             while args.frames <= 0 or count < args.frames:
                 frame = np.asarray(grabber.grab(region), dtype=np.uint8)[:, :, :3]
-                detections, target, predicted, control, inference_ms, previous_time = process_frame(frame, detector, tracker, controller_x, controller_y, previous_time)
+                detections, target, predicted, control, inference_ms, previous_time = process_frame(frame, detector, tracker, controller, previous_time, jitter, y_rate_multiplier, max_speed)
                 count += 1
                 if count == 1 or count % 30 == 0:
                     print(json.dumps({"frame": count, "detections": len(detections), "inference_ms": round(inference_ms, 2), "control": [round(x, 2) for x in control]}))
@@ -87,7 +93,7 @@ def main() -> int:
         source = Path(args.source)
         image = cv2.imread(str(source))
         if image is not None:
-            detections, target, predicted, control, inference_ms, _ = process_frame(image, detector, tracker, controller_x, controller_y, previous_time)
+            detections, target, predicted, control, inference_ms, _ = process_frame(image, detector, tracker, controller, previous_time, jitter, y_rate_multiplier, max_speed)
             output = Path(args.output) if args.output else ROOT / "runs" / "result.jpg"
             output.parent.mkdir(parents=True, exist_ok=True)
             cv2.imwrite(str(output), draw(image, detections, target, predicted, control))
@@ -100,7 +106,7 @@ def main() -> int:
                 ok, frame = capture.read()
                 if not ok:
                     break
-                detections, target, predicted, control, _, previous_time = process_frame(frame, detector, tracker, controller_x, controller_y, previous_time)
+                detections, target, predicted, control, _, previous_time = process_frame(frame, detector, tracker, controller, previous_time, jitter, y_rate_multiplier, max_speed)
                 annotated = draw(frame, detections, target, predicted, control)
                 if writer is None and args.output:
                     writer = cv2.VideoWriter(args.output, cv2.VideoWriter_fourcc(*"mp4v"), capture.get(cv2.CAP_PROP_FPS) or 30.0, (frame.shape[1], frame.shape[0]))

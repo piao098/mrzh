@@ -1,15 +1,17 @@
 # MRZH vision tracker
 
-Independent detection and tracking project built around `models/mrzh-fix.onnx`.
+The native launcher defaults to paired red/blue skull detection in a centered 640×640 crop. Both live detection and `Pair.cmd` use the same power fit for the torso. To return to the retained person model, set `[model] detector = onnx` in `configs/default.ini` and restart.
 
 - `python_test/`: image, video, and desktop validation.
-- `app/`: native Windows DXGI capture, ONNX Runtime inference, Kalman tracking, PD control, and guarded relative mouse output.
+- `app/`: native Windows DXGI capture, embedded Python/OpenCV badge matching or ONNX Runtime inference, tracking, Aimmy-V2-style pointer motion, and guarded foreground mouse input.
 
-Real mouse output is OFF on every launch. It requires a manually checked panel switch, an enabled aim hotkey, and a detected target. `F12` is reserved as the emergency stop.
-The runtime does not need foreground focus. A recoverable fullscreen/display-mode transition pauses output only while capture is unavailable and automatically resumes with the previous aim state after capture recovers.
+Foreground real-input authorization is enabled by default in the interactive panel. Output still requires an enabled aim hotkey, a detected target, and `lifeafter.exe` to be the foreground window. Aim starts OFF on every launch. `F12` is reserved as the emergency stop.
+The runtime locates the largest visible window owned by `lifeafter.exe` and sends bounded relative mouse movement through Windows `SendInput` only while that window is foreground. It never steals focus; switching to another application suppresses output. A recoverable fullscreen/display-mode transition pauses output only while capture is unavailable and automatically resumes with the previous aim state after capture recovers.
+
+The current configuration uses `axis_exponential` (分轴减速) with sensitivity `0.80`, EMA enabled, and jitter `0`. Edge acceleration is independent for X and Y, without a near-target speed floor. Select `指数（原版）` to compare the previous shared radial multiplier and speed floor. See [docs/architecture.md](docs/architecture.md) for implementation boundaries and [docs/usage_zh.md](docs/usage_zh.md) for parameter descriptions.
 
 Double-click `MRZH.exe` to open the native preview and control panel directly.
-Aim simulation starts OFF. Press `F8` to toggle it globally, or use the Chinese `绑定按键` button to assign a keyboard or mouse button. Parameters and the binding are restored from the previous normal close; `立即保存` is also available.
+Aim starts inactive. Tap the bound key once to enable and again to disable (mouse side button 1 in the current config, `F8` if unconfigured), or use the Chinese `绑定按键` button to assign a keyboard or mouse button. No activation/deactivation sound is played. Parameters and the binding are restored from the previous normal close; `立即保存` is also available.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/bootstrap.ps1
@@ -20,6 +22,6 @@ Python preview: `.\.venv\Scripts\python.exe -m python_test.main --source screen`
 
 C++ preview: `powershell -ExecutionPolicy Bypass -File scripts/run_cpp.ps1`
 
-Press `Esc` in a preview window to stop. Configuration is in `configs/default.ini`.
+Close the control-panel window to stop. Configuration is in `configs/default.ini`.
 
 Chinese usage guide: `docs/usage_zh.md`.

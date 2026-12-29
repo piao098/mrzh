@@ -4,42 +4,38 @@
 #include <vector>
 
 namespace mrzh {
+struct BadgeCenters { int red_x, red_y, blue_x, blue_y; };
 struct Detection {
   float x1{}, y1{}, x2{}, y2{}, confidence{};
   int class_id{};
+  std::optional<BadgeCenters> badges{};
   [[nodiscard]] float center_x() const { return (x1 + x2) * 0.5F; }
   [[nodiscard]] float center_y() const { return (y1 + y2) * 0.5F; }
 };
 float iou(const Detection& a, const Detection& b);
 std::vector<Detection> nms(std::vector<Detection> detections, float threshold);
 std::optional<Detection> select_target(const std::vector<Detection>& detections, float center_x, float center_y, int preferred_class);
-bool should_close_from_escape(bool binding,bool escape_down,bool panel_foreground,bool release_required);
 
-class PDController {
+enum class AimmyPath { cubic_bezier=0,exponential=1,linear=2,perlin_noise=3,axis_exponential=4 };
+
+class AimmyPointerMotion {
  public:
-  PDController(float kp, float kd, float max_output, float deadzone);
-  float step(float error, float dt);
-  void configure(float kp,float kd,float max_output,float deadzone);
+  AimmyPointerMotion(AimmyPath path=AimmyPath::cubic_bezier,float sensitivity=0.80F,bool ema_enabled=false,float ema_smoothing=0.50F,float exponential_edge_boost=8.0F,float exponential_min_speed=2.0F);
+  std::array<int,2> step(float target_x,float target_y,float observed_x,float observed_y,float dt,int jitter_x=0,int jitter_y=0);
+  void configure(AimmyPath path,float sensitivity,bool ema_enabled,float ema_smoothing,float exponential_edge_boost=8.0F,float exponential_min_speed=2.0F);
   void reset();
  private:
-  float kp_, kd_, max_output_, deadzone_;
-  std::optional<float> previous_error_;
-};
-
-class ResponseController {
- public:
-  ResponseController(float response_ms,float pixels_per_count,float adaptation,float max_output,float deadzone,float output_scale);
-  float step(float error,float dt,int previous_applied_count);
-  void configure(float response_ms,float pixels_per_count,float adaptation,float max_output,float deadzone,float output_scale);
-  void reset();
-  [[nodiscard]] float estimated_pixels_per_count() const{return estimated_pixels_per_count_;}
- private:
-  struct PendingCount { float count{},age{}; };
-  float response_ms_,configured_pixels_per_count_,adaptation_,max_output_,deadzone_,output_scale_;
-  float estimated_pixels_per_count_;
-  std::optional<float> previous_error_;
-  std::vector<PendingCount> pending_counts_;
-  bool calibrated_{false};
+  struct Axis {
+    int step(float command,float error,int jitter,float smoothing,float frames);
+    void reset(){filtered=0;remainder=0;direction=0;}
+    double filtered{},remainder{};
+    int direction{};
+  };
+  static std::array<float,2> command(AimmyPath path,float x,float y,float sensitivity,float exponential_edge_boost,float exponential_min_speed);
+  AimmyPath path_;
+  float sensitivity_,ema_smoothing_,exponential_edge_boost_,exponential_min_speed_;
+  bool ema_enabled_,has_previous_{false};
+  Axis x_,y_;
 };
 
 class TargetLock {
@@ -63,16 +59,6 @@ class KalmanTracker {
   std::array<double, 4> state_{};
   std::array<std::array<double, 4>, 4> covariance_{};
   double process_noise_, measurement_noise_;
-};
-
-class ToggleLatch {
- public:
-  explicit ToggleLatch(bool enabled=false):enabled_(enabled){}
-  bool update(bool key_down);
-  [[nodiscard]] bool enabled() const{return enabled_;}
-  void set_enabled(bool enabled){enabled_=enabled;previous_down_=false;}
- private:
-  bool enabled_{false},previous_down_{false};
 };
 
 class RelativeMotionAccumulator {
