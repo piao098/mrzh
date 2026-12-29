@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><title>红色骷髅 · 标注复核</title>
+<style>
+body{margin:16px;background:#141820;color:#eef4fc;font:16px system-ui}
+header,nav{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+header{justify-content:space-between}p{color:#b8c4d3}
+button{border:none;padding:9px 14px;border-radius:6px;background:#323d51;color:white;cursor:pointer}
+#approve{background:#08775e}#export{background:#235fb8}
+canvas{display:block;margin:12px auto;max-width:100%;max-height:72vh;cursor:crosshair;touch-action:none}
+#status{color:#5ce0bc;overflow-wrap:anywhere}
+</style>
+<header><b>红色骷髅 · 标注复核</b><span id="status"></span></header>
+<p>保留所有位置的红色骷髅，框住完整圆环。左键拖动补框，右键点框删除。确认空图即标记为无图标；跳过的图片不参与训练。</p>
+<nav>
+<button id="prev">上一张</button><button id="next">下一张</button>
+<button id="reset">恢复候选框</button><button id="skip">取消确认并跳过</button>
+<button id="approve">确认并继续</button><button id="export">导出已确认标注</button>
+<label>载入已有标注 <input type="file" id="load" accept=".json"></label>
+</nav>
+<canvas id="view"></canvas>
+<script>
+const {batch,items}=__DATA__;
+const el=id=>document.getElementById(id), view=el('view'), ctx=view.getContext('2d');
+let i=0, confirmed={}, drafts={}, start=null, image;
+const current=()=>items[i], boxes=()=>drafts[current().id];
+function status(){
+  const a=current();
+  el('status').textContent=`${i+1} / ${items.length} · ${a.split==='val'?'验证':'训练'} · ${a.name} · ${boxes().length} 框 · ${a.id in confirmed?'已确认':'待复核'} · 已确认 ${Object.keys(confirmed).length} 张`;
+}
+function draw(temp){
+  if(!image.naturalWidth)return;
+  ctx.drawImage(image,0,0);ctx.lineWidth=Math.max(2,view.width/850);
+  for(const [x,y,u,v] of boxes()){
+    ctx.strokeStyle=current().id in confirmed?'#56ffa0':'#ffdb43';ctx.strokeRect(x,y,u-x,v-y);
+  }
+  if(temp){ctx.strokeStyle='#80dfff';ctx.strokeRect(start[0],start[1],temp[0]-start[0],temp[1]-start[1]);}
+  status();
+}
+function show(n){
+  i=Math.max(0,Math.min(items.length-1,n));start=null;
+  const a=current();drafts[a.id]??=[...(confirmed[a.id]??a.boxes)];
+  view.width=a.w;view.height=a.h;status();el('approve').disabled=true;
+  const img=image=new Image();
+  img.onload=()=>{if(img===image){draw();el('approve').disabled=false;}};
+  img.src=a.src;
+}
+function position(e){
+  const r=view.getBoundingClientRect();
+  const at=(n,max)=>Math.round(Math.min(1,Math.max(0,n))*max);
+  return [at((e.clientX-r.left)/r.width,view.width),at((e.clientY-r.top)/r.height,view.height)];
+}
+function edit(){delete confirmed[current().id];draw();}
+view.onpointerdown=e=>{if(e.button===0){start=position(e);view.setPointerCapture(e.pointerId);}};
+view.onpointermove=e=>{if(start)draw(position(e));};
+view.onpointercancel=()=>{start=null;draw();};
+view.onpointerup=e=>{
+  if(!start)return;
+  const [x,y]=start,[u,v]=position(e);start=null;
+  if(Math.abs(x-u)>3&&Math.abs(y-v)>3){
+    boxes().push([Math.min(x,u),Math.min(y,v),Math.max(x,u),Math.max(y,v)]);edit();
+  }else draw();
+};
+view.oncontextmenu=e=>{
+  e.preventDefault();const [x,y]=position(e);
+  const j=boxes().findIndex(([l,t,r,b])=>l<=x&&x<r&&t<=y&&y<b);
+  if(j>=0){boxes().splice(j,1);edit();}
+};
+el('prev').onclick=()=>show(i-1);el('next').onclick=()=>show(i+1);
+el('reset').onclick=()=>{drafts[current().id]=[...current().boxes];edit();};
+el('skip').onclick=()=>{delete confirmed[current().id];show(i+1);};
+el('approve').onclick=()=>{confirmed[current().id]=[...boxes()];show(i+1);};
+el('export').onclick=()=>{
+  const link=document.createElement('a');
+  link.href=URL.createObjectURL(new Blob([JSON.stringify({batch,confirmed})],{type:'application/json'}));
+  link.download='confirmed.json';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+};
+el('load').onchange=async e=>{
+  if(!e.target.files.length)return;
+  const data=JSON.parse(await e.target.files[0].text());
+  if(data.batch!==batch)return alert('请选择同一批图片的标注文件');
+  confirmed=data.confirmed;drafts={};show(0);
+};
+show(0);
+</script></html>

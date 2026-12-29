@@ -1,5 +1,45 @@
 # 使用
 
+## 红色骷髅定位和训练
+
+双击根目录 `Skull.cmd`，选择一张图片或一段录像，也可以把文件拖到它上面。每次结果保存在新的 `runs/skull/时间戳/`。此入口独立于 `MRZH.exe`，可在本地离线运行。
+
+- `positions.csv`：每个图标一行。同一帧有几个就记录几个。`frame` 从 0 开始，`time_s` 为按帧率换算的秒数。未检出帧不写行，不视为无目标标注。
+- `cx,cy` 是图标中心像素坐标，左上角为原点，向右、向下为正。中心出界时取最近的边界像素，原始估计保留在 `raw_cx,raw_cy`。`x1,y1,x2,y2` 为可见框，右、下边界不含在框内。
+- `score` 是形状匹配分，不是概率。`bar` 表示是否发现相邻色条，`region` 表示整图、上半或下半哪种证据得分更高。所有位置的同款骷髅都保留，包括小地图上及无血条的图标。
+- 单图看 `preview.png`，录像有检出时看 `samples.jpg`。`summary.json` 统计帧数、检出数和仅检测耗时。程序接口：`from python_test.skull import detect`，传入 OpenCV 的 BGR 原图后返回全部 `Badge` 对象。
+
+## 红蓝骷髅配对与躯干估计
+
+双击 `Pair.cmd` 选择图片或录像，或把文件拖到它上面。默认输出至 `runs/skull_pair/时间戳/`，独立于 `MRZH.exe`。程序在每个红骷髅右侧寻找同一高度、大小和间距相符的蓝骷髅，不排除小地图。只有一侧时不生成配对。
+
+```powershell
+.\Pair.cmd "D:\录像\样例.mp4" --every 30 --max-examples 120
+```
+
+默认每 30 帧扫描一次（60 帧/秒时约半秒），最多保存 36 张整图。`--every 1` 逐帧扫描；`--max-examples 0` 只出表和统计。`--out` 须指定尚不存在的目录。`--red-threshold` 和 `--blue-threshold` 默认分别为 0.79、0.64，表示匹配分，不是概率。
+
+- `sheet*.jpg` 按时间拼图，六位帧号 JPG 是标注整图。红圈 R、蓝圈 B 标图标中心，同一帧同号为一对；黄点是血条中点，绿色十字 T 是按图标间距向下修正后的躯干估计。贴近、侧倾或被遮挡时可能偏离人物。
+- `positions.csv` 每对一行，使用原图左上角为原点的像素坐标。`bar` 和 `torso` 分别记录血条及推算点，推算点出画则留空。`row_error` 仅为两图标的高度差。`summary.json` 记录扫描设置和检出数。导出图片的数量限制不影响表中记录。
+
+## 红骷髅单类训练
+
+**后续训练**：把图片放在同一文件夹，最好按不同录像或独立时段分到 `train/` 和 `val/` 两个子目录。同一段连续画面不要跨组。平铺时按文件名顺序留最后约 20% 验证。优先提供远近变化、文字遮挡、模糊、多人同屏和只有相似红点的图片。
+
+在项目根目录运行以下 PowerShell 命令，路径可替换，每次使用新的输出目录：
+
+```powershell
+.\scripts\skull.ps1 prepare 'G:\图片' runs\skull\batch1
+```
+
+打开 `runs/skull/batch1/review.html`。黄色框是候选，仅预填得分大于 0.87 的框。所有位置都要看，尤其注意没框的图片。左键拖动补框（含完整外圈），右键删除。确认空图会作为负样本；无法判断就跳过。点“导出已确认标注”得到 `confirmed.json`，关闭前先导出，下次可载入。训练和验证都至少要有一张明确含目标的图片。
+
+```powershell
+.\scripts\skull.ps1 train runs\skull\batch1 runs\skull\model1 -Confirmed 'G:\标注\confirmed.json'
+```
+
+本机使用独立的 GPU 环境，启动脚本只在运行时加载。默认输入 960，批量 4，40 轮，可用 `-Size`、`-Batch` 和 `-Epochs` 修改。输出在 `runs/skull/model1/fit/weights/best.pt` 和 `best.onnx`。新模型仅一个类别 `skull`，需要单独评估，不可直接替换面板的双类模型。
+
 ## 直接打开
 
 双击项目根目录的 `MRZH.exe`。程序会直接显示画面和右侧控制面板，不显示 PowerShell 窗口。

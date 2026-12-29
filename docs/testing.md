@@ -1,5 +1,18 @@
 # Testing
 
+## Paired skull checks (offline)
+
+- `Pair.cmd` on `lifeafter 2026.12.30 - 01.31.32.02.mp4`, 2560×1440, 14,012 frames, `--every 30 --max-examples 120`, scores 0.79/0.64: 468 samples, 87 paired frames, 89 pairs with in-frame estimates, 87 decodable full-size JPGs and 8 sheets. Frames 1980 and 12180 had two pairs. Absolute icon row difference: median 1 px, p95 2 px, max 3 px. This measures alignment only; unsampled frames and missed detections are not negatives.
+- Frame 1950 checks: intact pair accepted; removing either icon, shifting one to another row or using an invalid gap rejected. Offscreen projection returned no torso point. Frame 2130 selected x=1198 and 1397 instead of combining adjacent bars.
+- Local `runs/paired/visual_refs.csv` contains rough visual estimates only, not reviewed labels. Match by frame and nearest red x. After 16 calibration points, 16 other points from the same recording (including nearby frames) gave median Euclidean distances of 102.6 px from the bar midpoint and 17.6 px from the projected torso; 15/16 improved. Frame 6600 (calibration, close range) still missed by 232 px; frame 7590 (leaning) by 82 px. Not an independent accuracy benchmark.
+- In the working project, `scripts/test_all.ps1` passed six Python tests, CUDA smoke, native core and timer checks, then stopped at the native overlay `WS_EX_TOPMOST` assertion (`app/tests/test_overlay.cpp:36`). The offline command does not use the overlay.
+
+## Red skull checks
+
+- Supplied 731×902 screenshot: one result at (203,165), box [156,118,251,213), upper evidence 0.8595. At 24 s both (1238,628) and (2456,284) detected; at 120 s the skull without a bar at (2216,280) was retained. Sample frames at 0, 96 and 152 s returned no hits. In a 400×400 crop at 32 s the small skull survived synthetic Gaussian blur at sigma 1, 2 and 3 but was missed at 4.
+- Full 2560×1440 recording, threshold 0.79: 9,178 frames, 4,634 with detections, 1,123 with multiple detections. 6,043 boxes (1,447 without bar evidence). All visible points fall within their clipped boxes, including 5 cases where the estimated center was above the frame. Median detection time 19.225 ms (p95 35.466 ms) in the final offline run under concurrent load; 480×480 crops over 20 frames × 5 repetitions took 1.59 ms median. Calibration and checks used the same recording. Counts are not precision or recall.
+- A 20-image review batch was generated. A mock DOM exercised confirm, add, delete and reset without desktop interaction. Nine synthetic inputs included one unreviewed sample excluded and one explicit empty negative. Training used 5 images and validation 3 images, one epoch on RTX 4060, batch 2, 320 pixels. ONNX Runtime returned finite output `[1,5,2100]` with class `skull`. This is pipeline verification, not a trained release. `scripts/test_all.ps1` passed in the working project including overlay and capture recovery.
+
 Run:
 
 ```powershell

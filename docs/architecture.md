@@ -1,5 +1,17 @@
 # Architecture
 
+## Red skull detection
+
+`Skull.cmd` invokes `python_test.scan` offline. `python_test.skull.detect` takes the original BGR image. Face-width proposals come from red contrast at half scale. Each patch is normalized and matched at five relative sizes using a symmetric red descriptor from recording frame 4320. Original-resolution checks score the whole icon, face, either side of the ring and independent upper/lower halves. A nearby orange or blue horizontal strip is supporting evidence only. There is no location exclusion, mini-map class or single-target selection. Overlapping hypotheses for one center collapse to the best score. This path has no control output or persistent tracking.
+
+`python_test.learn` prepares deduplicated, hash-bound review batches, checks image and manifest hashes and exports only explicitly reviewed decisions. It fine-tunes the local nano checkpoint in an independent directory. Single class `0=skull` includes all red skull icons; negatives require an explicit empty review. The export uses static normalized RGB `[1,3,S,S]`, ONNX opset 17, output `[1,5,N]` (cx,cy,w,h,skull). The existing two-class ONNX adapter and native runtime are separate. See `usage_zh.md` for launch and training commands.
+
+## Paired skulls (offline)
+
+`Pair.cmd` runs `python_test.skull_pair.detect_pairs` on full BGR frames. Each red hit (default 0.79) anchors a blue search to its right. The shared skull shape is matched at five sizes (90–110%) on blue-minus-green and dark-blue masked contrast maps. No separate blue assets or weights are needed. The horizontal span D must be about 2.54–3.13 red diameters and the row difference at most max(2 px, rounded 8% of that diameter). Blue size, color and score (default 0.64) are checked; overlapping blue centers are deduplicated. No region is excluded. Numbers identify pairs within a frame, not tracks.
+
+The icon midpoint is the bar center, not the torso. Estimate the torso at the same x and add D × k to the midpoint y. Interpolate k linearly over (D × 1440 / frame height, k) = (210, 0.22), (300, 0.32), (453, 0.37), clamping at the endpoints. Preserve bar coordinates separately and leave out-of-frame torso coordinates empty. This heuristic cannot observe pose, occlusion or distance beyond the icon size cap. The native panel and model are unchanged.
+
 ## Product boundary
 
 The project detects and tracks targets from user-visible image sources. It excludes process injection, protected-memory access, activation bypass, concealment, and anti-cheat evasion. The optional actuator uses the documented Windows `SendInput` API and is guarded by explicit per-launch authorization, rate limits, and an emergency stop; there is no foreground-process allowlist.
