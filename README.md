@@ -1,6 +1,6 @@
 # MRZH vision tracker
 
-The native launcher defaults to paired red/blue skull detection in a centered 640×640 crop. Both live detection and `Pair.cmd` use the same power fit for the torso. To return to the retained person model, set `[model] detector = onnx` in `configs/default.ini` and restart.
+The native launcher defaults to paired red/blue skull detection in a centered 1000×1000 effective region, with capture margins sized for the fitted torso projection and largest measured badges. Both live detection and `Pair.cmd` use the same power fit for the torso. To return to the retained person model, set `[model] detector = onnx` in `configs/default.ini` and restart.
 
 - `python_test/`: image, video, and desktop validation.
 - `app/`: native Windows DXGI capture, embedded Python/OpenCV badge matching or ONNX Runtime inference, tracking, Aimmy-V2-style pointer motion, and guarded foreground mouse input.

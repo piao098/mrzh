@@ -51,7 +51,7 @@ PairDetector::PairDetector() : state_(std::make_unique<State>()) {
 PairDetector::~PairDetector() = default;
 
 std::vector<Detection> PairDetector::infer(const Frame& frame, int screen_height,
-                                          float red, float blue, double& elapsed_ms) {
+                                          float red, float blue, double& elapsed_ms, int focus_size) {
   const auto start = std::chrono::steady_clock::now();
   if (frame.width <= 0 || frame.height <= 0 || frame.height > screen_height ||
       frame.bgra.size() != static_cast<size_t>(frame.width)*frame.height*4)
@@ -59,9 +59,9 @@ std::vector<Detection> PairDetector::infer(const Frame& frame, int screen_height
   auto* data = reinterpret_cast<char*>(const_cast<std::uint8_t*>(frame.bgra.data()));
   Object buffer(PyMemoryView_FromMemory(data, static_cast<Py_ssize_t>(frame.bgra.size()), PyBUF_READ));
   if (!buffer) failure("capture buffer");
-  Object points(PyObject_CallFunction(state_->detect.get(), "Oiiidd", buffer.get(),
+  Object points(PyObject_CallFunction(state_->detect.get(), "Oiiiddi", buffer.get(),
                                       frame.width, frame.height, screen_height,
-                                      static_cast<double>(red), static_cast<double>(blue)));
+                                      static_cast<double>(red), static_cast<double>(blue), focus_size));
   if (!points || !PyList_Check(points.get())) failure("live_points");
   std::vector<Detection> detections;
   for (Py_ssize_t i = 0; i < PyList_Size(points.get()); ++i) {

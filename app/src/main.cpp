@@ -72,9 +72,12 @@ int main(int argc,char** argv){
   const auto mode=config.get("model","detector","onnx");
   if(mode!="pair" && mode!="onnx")throw std::runtime_error("unknown detector: "+mode);
   const bool paired=mode=="pair";
-  const int width=paired?config.get_int("pair","size",640):config.get_int("capture","width",320);
+  const int width=paired?config.get_int("pair","size",mrzh::pair_focus_size):config.get_int("capture","width",320);
   const int height=paired?width:config.get_int("capture","height",320);
-  mrzh::DxgiCapture capture(config.get_int("capture","output_index",0),width,height);
+  const bool context=paired && config.get_bool("pair","context",true);
+  mrzh::DxgiCapture capture(config.get_int("capture","output_index",0),width,height,
+                            context?mrzh::pair_margin:mrzh::CaptureMargin{});
+  if(paired)runtime_log("pair focus="+std::to_string(width)+" context="+(context?"on":"off"));
   if(test_capture_recovery){std::string recovery_error;if(!capture.recover(recovery_error))throw std::runtime_error("capture recovery self-test failed: "+recovery_error);}
   mrzh::PanelSettings active=load_panel(config);
   std::unique_ptr<mrzh::OrtDetector> person;
@@ -109,8 +112,10 @@ int main(int argc,char** argv){
   };
   std::unique_ptr<mrzh::PreviewWindow> preview;std::unique_ptr<mrzh::OverlayWindow> overlay;
   if(!headless&&config.get_bool("display","preview",true)){
-   constexpr int panel_reserve=400,minimum_preview=240,edge_margin=8;const int left_space=capture.capture_left()-capture.desktop_left(),right_space=capture.desktop_right()-capture.capture_right();const bool place_left=left_space>=right_space;const int side_space=place_left?left_space:right_space;
-   const int preview_width=side_space>=panel_reserve+minimum_preview?std::min(width,side_space-panel_reserve):width;const int preview_height=std::max(1,static_cast<int>(std::lround(static_cast<double>(height)*preview_width/width)));const int window_x=place_left?capture.desktop_left()+edge_margin:capture.capture_right()+edge_margin;
+   constexpr int panel_reserve=400,edge_margin=8;const int left_space=capture.capture_left()-capture.desktop_left(),right_space=capture.desktop_right()-capture.capture_right();const bool place_left=left_space>=right_space;const int side_space=place_left?left_space:right_space;
+   const int preview_width=std::max(1,std::min(width,side_space-panel_reserve));
+   const int preview_height=std::max(1,static_cast<int>(std::lround(static_cast<double>(capture.capture_height())*preview_width/capture.capture_width())));
+   const int window_x=place_left?capture.desktop_left()+edge_margin:capture.capture_right()+edge_margin;
     preview=std::make_unique<mrzh::PreviewWindow>(preview_width,preview_height,window_x,capture.desktop_top()+edge_margin,active,paired);
     overlay=std::make_unique<mrzh::OverlayWindow>(capture.capture_left(),capture.capture_top(),capture.capture_width(),capture.capture_height());
     if(!overlay->available()){preview->set_overlay_available(false,overlay->unavailable_reason());active.overlay_enabled=false;}else overlay->set_enabled(active.overlay_enabled);
@@ -171,7 +176,7 @@ int main(int argc,char** argv){
    if(capture_result==mrzh::CaptureResult::fatal_error)throw std::runtime_error(error);
    if(!dump_frame_path.empty()&&!frame_dumped){save_bmp(frame,dump_frame_path);frame_dumped=true;std::cout<<"captured_frame="<<std::filesystem::absolute(dump_frame_path).string()<<'\n';}
    const auto now=std::chrono::steady_clock::now();const float dt=std::chrono::duration<float>(now-previous).count();previous=now;double inference_ms=0;
-   auto detections=paired?pair->infer(frame,capture.desktop_height(),active.confidence,active.iou,inference_ms)
+   auto detections=paired?pair->infer(frame,capture.desktop_height(),active.confidence,active.iou,inference_ms,width)
                          :person->infer(frame,inference_ms);
    // Apply taps and emergency stops observed during inference before output.
    refresh_input();

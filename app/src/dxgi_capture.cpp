@@ -7,7 +7,7 @@ namespace mrzh {
 namespace {
 std::string utf8(const wchar_t* text){const int size=WideCharToMultiByte(CP_UTF8,0,text,-1,nullptr,0,nullptr,nullptr);if(size<=1)return {};std::string result(static_cast<size_t>(size),'\0');WideCharToMultiByte(CP_UTF8,0,text,-1,result.data(),size,nullptr,nullptr);result.pop_back();return result;}
 }
-DxgiCapture::DxgiCapture(int requested_output, int requested_width, int requested_height):output_index_(requested_output),requested_width_(requested_width),requested_height_(requested_height){initialize();}
+DxgiCapture::DxgiCapture(int requested_output, int requested_width, int requested_height,CaptureMargin margin):output_index_(requested_output),requested_width_(requested_width),requested_height_(requested_height),margin_(margin){initialize();}
 void DxgiCapture::initialize(){
   staging_.Reset();duplication_.Reset();context_.Reset();device_.Reset();description_.clear();
   Microsoft::WRL::ComPtr<IDXGIFactory1> factory;
@@ -30,7 +30,8 @@ void DxgiCapture::initialize(){
   if(FAILED(output1->DuplicateOutput(device_.Get(),&duplication_))) throw std::runtime_error("DuplicateOutput failed");
   DXGI_OUTPUT_DESC output_desc{}; selected_output->GetDesc(&output_desc);
   desktop_left_=output_desc.DesktopCoordinates.left;desktop_top_=output_desc.DesktopCoordinates.top;desktop_width_=output_desc.DesktopCoordinates.right-desktop_left_;desktop_height_=output_desc.DesktopCoordinates.bottom-desktop_top_;
-  width_=std::clamp(requested_width_,1,desktop_width_); height_=std::clamp(requested_height_,1,desktop_height_);
+  width_=std::clamp(requested_width_+2*margin_.pixels(margin_.x,desktop_height_),1,desktop_width_);
+  height_=std::clamp(requested_height_+2*margin_.pixels(margin_.y,desktop_height_),1,desktop_height_);
   source_x_=(desktop_width_-width_)/2; source_y_=(desktop_height_-height_)/2;
   DXGI_ADAPTER_DESC1 adapter_desc{};selected_adapter->GetDesc1(&adapter_desc);std::ostringstream description;description<<"adapter="<<utf8(adapter_desc.Description)<<" output="<<utf8(output_desc.DeviceName)<<" desktop="<<desktop_left_<<','<<desktop_top_<<' '<<desktop_width_<<'x'<<desktop_height_<<" capture="<<capture_left()<<','<<desktop_top_+source_y_<<' '<<width_<<'x'<<height_;description_=description.str();
   D3D11_TEXTURE2D_DESC desc{}; desc.Width=width_; desc.Height=height_; desc.MipLevels=1; desc.ArraySize=1; desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM; desc.SampleDesc.Count=1; desc.Usage=D3D11_USAGE_STAGING; desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;

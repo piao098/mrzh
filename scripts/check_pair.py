@@ -10,7 +10,7 @@ import numpy as np
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root))
 from python_test.skull import _pattern
-from python_test.skull_pair import live_points, torso_drop
+from python_test.skull_pair import detect_pairs, live_points, torso_drop
 
 
 def badges(x, y, blue=True):
@@ -44,39 +44,77 @@ def verify(proc):
     print("pair replay passed: center, motion signs, missing blue, reacquire, out-of-frame")
 
 
-def video(proc, path, output):
+def verify_margin(proc):
+    def close(x,y):
+        image=np.full((1440,1608,4),60,np.uint8)
+        shape=cv2.resize(_pattern,(154,154))
+        for u,c in [(x-222,2),(x+222,0)]:
+            x0,x1=max(0,u-77),min(image.shape[1],u+77)
+            y0,y1=max(0,y-77),min(image.shape[0],y+77)
+            if x0<x1 and y0<y1:
+                image[y0:y1,x0:x1,c]+=shape[y0-(y-77):y1-(y-77),
+                                            x0-(u-77):x1-(u-77)] if c==2 else \
+                    (shape[y0-(y-77):y1-(y-77),x0-(u-77):x1-(u-77)]//2)
+        return image
+    image=close(760,220)
+    assert not live_points(image[220:1220,304:1304].copy(),1000,1000,1440,.79,.64)
+    count,x,y,dx,dy,_=replay(proc,image)
+    assert count==1 and abs(x-456)<=2 and abs(y-172)<=3 and dx<0 and dy<0, (count,x,y)
+    for x,y in [(1304,500),(303,500)]:
+        outside=close(x,y)
+        assert len(detect_pairs(cv2.cvtColor(outside,cv2.COLOR_BGRA2BGR),
+                                .79,.64,screen_height=1440)) == 1
+        assert not live_points(outside,1608,1440,1440,.79,.64,1000)
+        assert replay(proc,outside)[:5] == (0,-1,-1,0,0)
+    print("context passed: 1000px focus recovers clipped badges; three outside torso points rejected")
+
+
+def video(proc, path, output, context=False):
     cap = cv2.VideoCapture(path)
     assert cap.isOpened() and int(cap.get(4)) == 1440 and int(cap.get(3)) == 2560
     rows = []
     try:
-        for start in (1920, 6420, 9450):
+        focus = 1000 if context else 640
+        mx = 304 if context else 0
+        capture_width = focus+2*mx
+        capture_height = min(1440,focus+508) if context else focus
+        my = (capture_height-focus)//2
+        crop_x, crop_y = (2560-capture_width)//2, (1440-capture_height)//2
+        for start in (1920, 6420, 6540, 6660, 7560, 9450, 9720):
             cap.set(cv2.CAP_PROP_POS_FRAMES,start)
             for n in range(start,start+120):
                 ok, frame = cap.read()
                 assert ok and round(cap.get(cv2.CAP_PROP_POS_FRAMES)) == n+1
-                image = cv2.cvtColor(frame[400:1040,960:1600],cv2.COLOR_BGR2BGRA)
+                image = cv2.cvtColor(frame[crop_y:crop_y+capture_height,
+                                           crop_x:crop_x+capture_width],cv2.COLOR_BGR2BGRA)
                 result = replay(proc,image)
-                expected = live_points(image,640,640,1440,.79,.64)
+                expected = live_points(image,capture_width,capture_height,1440,.79,.64,focus)
                 assert result[0] == len(expected), (n,result,expected)
                 if result[1] >= 0:
-                    assert result[1:3] in [p[:2] for p in expected]
+                    assert result[1:3] in [(p[0]-mx,p[1]-my) for p in expected]
+                    assert all(0<=a<focus for a in result[1:3])
                 else:
                     assert result[3:5] == (0,0)
-                rows.append((n,*result))
+                rows.append((n,*result,max((p[5]-p[3] for p in expected), default=0)))
     finally:
         cap.release()
     with Path(output).open("x",encoding="utf-8-sig",newline="") as file:
         writer=csv.writer(file)
-        writer.writerow(("frame","pairs","x","y","sim_x","sim_y_before_scale","ms"))
+        writer.writerow(("frame","pairs","x","y","sim_x","sim_y_before_scale","ms","max_gap"))
         writer.writerows(rows)
     print("frames",len(rows),"pairs",sum(r[1] for r in rows),"locked",sum(r[2]>=0 for r in rows),
-          "time p50/p95 ms",np.percentile([r[-1] for r in rows],[50,95]))
+          "time p50/p95 ms",np.percentile([r[-2] for r in rows],[50,95]))
 
 
 if __name__ == "__main__":
-    with subprocess.Popen([sys.argv[1]],stdin=subprocess.PIPE,stdout=subprocess.PIPE,cwd=root) as process:
-        verify(process)
-        if len(sys.argv) == 4:
-            video(process,sys.argv[2],sys.argv[3])
-        process.stdin.close()
-        assert process.wait(timeout=15) == 0
+    for context in (False,True):
+        command=[sys.argv[1]] + (["--context"] if context else [])
+        with subprocess.Popen(command,stdin=subprocess.PIPE,stdout=subprocess.PIPE,cwd=root) as process:
+            (verify_margin if context else verify)(process)
+            if len(sys.argv) == 4:
+                output=Path(sys.argv[3])
+                if context:
+                    output=output.with_stem(output.stem+"_wide")
+                video(process,sys.argv[2],output,context)
+            process.stdin.close()
+            assert process.wait(timeout=15) == 0

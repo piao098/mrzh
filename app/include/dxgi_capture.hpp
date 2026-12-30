@@ -7,10 +7,16 @@
 #include <wrl/client.h>
 namespace mrzh {
 struct Frame { int width{}, height{}; std::vector<std::uint8_t> bgra; };
+struct CaptureMargin {
+  int x{}, y{}; // per side, expressed in 1440p pixels
+  int pixels(int nominal, int display_height) const {
+    return 2 * ((nominal * display_height + 1440) / 2880);
+  }
+};
 enum class CaptureResult { frame, timeout, recoverable_error, fatal_error };
 class DxgiCapture {
  public:
-  DxgiCapture(int output_index, int width, int height);
+  DxgiCapture(int output_index, int width, int height, CaptureMargin margin={});
   CaptureResult grab(Frame& frame, int timeout_ms, std::string& error);
   bool recover(std::string& error) noexcept;
   [[nodiscard]] const std::string& description() const{return description_;}
@@ -31,6 +37,7 @@ class DxgiCapture {
   Microsoft::WRL::ComPtr<ID3D11Texture2D> staging_;
   std::string description_;
   int output_index_{},requested_width_{},requested_height_{};
+  CaptureMargin margin_;
   int desktop_left_{},desktop_top_{},desktop_width_{},desktop_height_{};
   int width_{}, height_{}, source_x_{}, source_y_{};
 };

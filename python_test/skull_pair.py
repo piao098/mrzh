@@ -12,7 +12,7 @@ import cv2
 import numpy as np
 
 from .scan import IMAGES, read_image, save_image
-from .skull import Badge, _pattern, detect as detect_red
+from .skull import Badge, _face, _pattern, detect as detect_red
 
 
 def torso_drop(gap: int, screen_height: int) -> float:
@@ -61,6 +61,16 @@ def _best_blue(frame: np.ndarray, red: Badge) -> tuple[int, int, int, float] | N
     # Limit the impact of the much brighter blue damage text and shield.
     contrast = np.minimum(cv2.subtract(b, g), 30)
     navy = cv2.bitwise_and(contrast, cv2.inRange(region, (25, 0, 0), (140, 96, 90)))
+    channels = (navy, contrast)
+    step = 3 if d >= 135 else (2 if d >= 100 else 1)
+    if step > 1:
+        # Search large icons on a coarse grid, then refine the winning
+        # location on unscaled pixels. Keep the small-icon path unchanged.
+        dims = (region.shape[1]//step, region.shape[0]//step)
+        if min(dims) < 1:
+            return None
+        coarse = [cv2.resize(c[:dims[1]*step, :dims[0]*step], dims,
+                             interpolation=cv2.INTER_AREA) for c in channels]
     best = None
     rank = -1.
     tol = max(2, round(.08*d))
@@ -75,39 +85,81 @@ def _best_blue(frame: np.ndarray, red: Badge) -> tuple[int, int, int, float] | N
         bottom = min(region.shape[0]-size, red.y+tol-y0-radius)
         if right < left or bottom < top:
             continue
-        tpl = cv2.resize(_pattern, (size, size))
-        for channel in (navy, contrast):
-            patch = channel[top:bottom+size, left:right+size]
+        small = round(size/step)
+        tpl = cv2.resize(_pattern, (small, small))
+        for index, channel in enumerate(channels):
+            if step == 1:
+                patch = channel[top:bottom+size, left:right+size]
+            else:
+                patch = coarse[index][top//step:bottom//step+small, left//step:right//step+small]
+                if min(patch.shape) < small:
+                    continue
             response = cv2.matchTemplate(patch, tpl, cv2.TM_CCOEFF_NORMED)
             _, score, _, (u, v) = cv2.minMaxLoc(response)
-            cx, cy = x0+left+u+radius, y0+top+v+radius
+            px = max(left, min(right, (left//step+u)*step))
+            py = max(top, min(bottom, (top//step+v)*step))
+            cx, cy = x0+px+radius, y0+py+radius
             gap = cx-red.x
             if not 2.53*size <= gap <= 3.14*size:
                 continue
-            sampled = region[top+v:top+v+size, left+u:left+u+size]
+            quality = score - .25*abs(gap/d-2.82) - abs(cy-red.y)/d
+            if quality <= rank:
+                continue
+            sampled = region[py:py+size, px:px+size]
             face = cv2.resize(sampled, (26, 26), interpolation=cv2.INTER_AREA)
-            blue, green, red_value, _ = cv2.mean(face, mask=(_pattern >= 120).astype(np.uint8))
+            blue, green, red_value, _ = cv2.mean(face, mask=_face)
             if blue < max(green, red_value)+9:
                 continue
-            quality = score - .25*abs(gap/d-2.82) - abs(cy-red.y)/d
-            if quality > rank:
-                rank = quality
-                best = cx, cy, size, round(score, 4)
+            rank = quality
+            best = cx, cy, size, round(score, 4)
+            if step > 1:
+                refine = (channel, max(left,px-step), min(right,px+step),
+                          max(top,py-step), min(bottom,py+step))
+    if best is not None and step > 1:
+        size = best[2]
+        channel, left, right, top, bottom = refine
+        patch = channel[top:bottom+size, left:right+size]
+        response = cv2.matchTemplate(patch, cv2.resize(_pattern, (size,size)), cv2.TM_CCOEFF_NORMED)
+        _, score, _, (u,v) = cv2.minMaxLoc(response)
+        cx, cy = x0+left+u+size//2, y0+top+v+size//2
+        if not 2.53*size <= cx-red.x <= 3.14*size:
+            return None
+        return cx, cy, size, round(score,4)
     return best
 
 
 def detect_pairs(frame: np.ndarray, red_threshold: float = .79,
-                 blue_threshold: float = .64, *, screen_height: int | None = None) -> list[BadgePair]:
+                 blue_threshold: float = .64, *, screen_height: int | None = None,
+                 focus_size: int | None = None) -> list[BadgePair]:
     """Return BGR frame-local pairs. Pass the original display height for crops."""
     if screen_height is None:
         screen_height = frame.shape[0]
     if screen_height < frame.shape[0] or screen_height <= 0:
         raise ValueError("屏幕高度不能小于采集高度")
+    height, width = frame.shape[:2]
+    left, top, right, bottom = 0, 0, width, height
+    red_area = frame
+    if focus_size is not None:
+        if focus_size <= 0:
+            raise ValueError("中心区域边长必须为正")
+        left, top = max(0, (width-focus_size)//2), max(0, (height-focus_size)//2)
+        right, bottom = min(width,left+focus_size), min(height,top+focus_size)
+        # A valid red face is always left of and above the projected torso.
+        # Keep its verification patch, including the optional health strip.
+        pad = 2*round(64*screen_height/1440)
+        red_area = frame[:bottom+pad, :right+pad]
     candidates = []
-    for red in detect_red(frame, red_threshold):
+    for red in detect_red(red_area, red_threshold):
+        if red.x >= right or red.y >= bottom:
+            continue
         blue = _best_blue(frame, red)
         if blue and blue[3] >= blue_threshold:
-            candidates.append(BadgePair(red, *blue, frame.shape[0], screen_height))
+            pair = BadgePair(red, *blue, height, screen_height)
+            if focus_size is not None:
+                y = pair.torso_y
+                if y is None or not (left <= pair.torso_x < right and top <= y < bottom):
+                    continue
+            candidates.append(pair)
 
     accepted: list[BadgePair] = []
     for pair in sorted(candidates, key=lambda item: item.blue_score, reverse=True):
@@ -121,11 +173,12 @@ def detect_pairs(frame: np.ndarray, red_threshold: float = .79,
     return sorted(accepted, key=lambda item: (item.bar_y, item.torso_x))
 
 
-def live_points(buffer, width, height, screen_height, red_threshold, blue_threshold):
+def live_points(buffer, width, height, screen_height, red_threshold, blue_threshold, focus_size=None):
     """Synchronous native bridge. Never retain the DXGI buffer past this call."""
     pixels = np.frombuffer(buffer, dtype=np.uint8).reshape(height, width, 4)
     bgr = cv2.cvtColor(pixels, cv2.COLOR_BGRA2BGR)
-    hits = detect_pairs(bgr, red_threshold, blue_threshold, screen_height=screen_height)
+    hits = detect_pairs(bgr, red_threshold, blue_threshold, screen_height=screen_height,
+                        focus_size=focus_size)
     return [(pair.torso_x, y, min(pair.red.score, pair.blue_score),
              pair.red.x, pair.red.y, pair.blue_x, pair.blue_y)
             for pair in hits if (y := pair.torso_y) is not None]
