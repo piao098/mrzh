@@ -4,10 +4,11 @@
 #include "dxgi_capture.hpp"
 
 namespace mrzh {
-// At the measured close-range cap D=446 and icon diameter=161, a complete
-// pair needs D/2 + diameter/2 ~= 304 horizontal pixels from torso center.
-// The fitted torso drop is 172 px; adding the icon radius gives 253 vertically.
-inline constexpr int pair_focus_size=1000;
+// The 1000px capture leaves this support margin around accepted torso points.
+// At the measured close-range cap D=446 and icon diameter=161, the horizontal
+// requirement is D/2 + diameter/2 ~= 304 px. The fitted vertical requirement
+// is a 172px drop plus the 81px icon radius.
+inline constexpr int pair_capture_size=1000;
 inline constexpr CaptureMargin pair_margin{304,254};
 // One interpreter per process, constructed and called on the capture thread.
 class PairDetector {

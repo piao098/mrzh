@@ -46,27 +46,32 @@ def verify(proc):
 
 def verify_margin(proc):
     def close(x,y):
-        image=np.full((1440,1608,4),60,np.uint8)
+        image=np.full((1000,1000,4),60,np.uint8)
         shape=cv2.resize(_pattern,(154,154))
+        badge_y=y-round(torso_drop(444,1440))
         for u,c in [(x-222,2),(x+222,0)]:
             x0,x1=max(0,u-77),min(image.shape[1],u+77)
-            y0,y1=max(0,y-77),min(image.shape[0],y+77)
+            y0,y1=max(0,badge_y-77),min(image.shape[0],badge_y+77)
             if x0<x1 and y0<y1:
-                image[y0:y1,x0:x1,c]+=shape[y0-(y-77):y1-(y-77),
+                image[y0:y1,x0:x1,c]+=shape[y0-(badge_y-77):y1-(badge_y-77),
                                             x0-(u-77):x1-(u-77)] if c==2 else \
-                    (shape[y0-(y-77):y1-(y-77),x0-(u-77):x1-(u-77)]//2)
+                    (shape[y0-(badge_y-77):y1-(badge_y-77),x0-(u-77):x1-(u-77)]//2)
         return image
-    image=close(760,220)
-    assert not live_points(image[220:1220,304:1304].copy(),1000,1000,1440,.79,.64)
+    # A torso point 190 px off center is inside the ~392 px focus square.
+    # Its blue icon would be clipped by the previous 640x640 center crop.
+    image=close(690,500)
     count,x,y,dx,dy,_=replay(proc,image)
-    assert count==1 and abs(x-456)<=2 and abs(y-172)<=3 and dx<0 and dy<0, (count,x,y)
-    for x,y in [(1304,500),(303,500)]:
+    assert count==1 and abs(x-690)<=2 and abs(y-500)<=3 and dx>0 and dy==0, (count,x,y,dx,dy)
+    legacy=image[180:820,180:820].copy()
+    assert not live_points(legacy,640,640,1440,.79,.64,640)
+    for x,y in [(697,500),(303,500),(500,303),(500,697)]:
         outside=close(x,y)
         assert len(detect_pairs(cv2.cvtColor(outside,cv2.COLOR_BGRA2BGR),
                                 .79,.64,screen_height=1440)) == 1
-        assert not live_points(outside,1608,1440,1440,.79,.64,1000)
+        # Keep the full frame for matching, but reject torso points outside
+        # the centered focus square in the context replay process.
         assert replay(proc,outside)[:5] == (0,-1,-1,0,0)
-    print("context passed: 1000px focus recovers clipped badges; three outside torso points rejected")
+    print("pair capture passed: 1000px crop recovers near-edge pair; legacy 640 misses; focus bounds enforced")
 
 
 def video(proc, path, output, context=False):
@@ -74,11 +79,9 @@ def video(proc, path, output, context=False):
     assert cap.isOpened() and int(cap.get(4)) == 1440 and int(cap.get(3)) == 2560
     rows = []
     try:
-        focus = 1000 if context else 640
-        mx = 304 if context else 0
-        capture_width = focus+2*mx
-        capture_height = min(1440,focus+508) if context else focus
-        my = (capture_height-focus)//2
+        focus = max(1,1000-2*304) if context else 640
+        capture_width = capture_height = 1000 if context else 640
+        focus_left, focus_top = (capture_width-focus)//2, (capture_height-focus)//2
         crop_x, crop_y = (2560-capture_width)//2, (1440-capture_height)//2
         for start in (1920, 6420, 6540, 6660, 7560, 9450, 9720):
             cap.set(cv2.CAP_PROP_POS_FRAMES,start)
@@ -91,8 +94,9 @@ def video(proc, path, output, context=False):
                 expected = live_points(image,capture_width,capture_height,1440,.79,.64,focus)
                 assert result[0] == len(expected), (n,result,expected)
                 if result[1] >= 0:
-                    assert result[1:3] in [(p[0]-mx,p[1]-my) for p in expected]
-                    assert all(0<=a<focus for a in result[1:3])
+                    assert result[1:3] in [(p[0],p[1]) for p in expected]
+                    assert focus_left <= result[1] < focus_left+focus
+                    assert focus_top <= result[2] < focus_top+focus
                 else:
                     assert result[3:5] == (0,0)
                 rows.append((n,*result,max((p[5]-p[3] for p in expected), default=0)))
