@@ -13,6 +13,32 @@ from python_test.skull import _pattern
 from python_test.skull_pair import detect_pairs, live_points, torso_drop
 
 
+def verify_pixels(executable):
+    """Compare the optional native kernels with OpenCV on strided BGRA crops."""
+    sys.path.insert(0, str(Path(executable).resolve().parent))
+    try:
+        import _pair_pixels as pixels
+    except ImportError as exc:
+        print("pixel accelerator unavailable; exercising fallback:", exc)
+        return
+    rng = np.random.default_rng(52)
+    for n in (24, 26, 28, 30, 640, 824, 1000):
+        data = rng.integers(0, 256, (n, n+32, 4), dtype=np.uint8)[:, 7:7+n]
+        planes = np.empty((3, n//2, n//2), np.uint8)
+        pixels.reduce(data, planes)
+        b, g, r, _ = cv2.split(cv2.resize(data, (n//2, n//2), interpolation=cv2.INTER_AREA))
+        red = cv2.subtract(r, cv2.max(b, g))
+        mask = cv2.inRange(red, 55, 190) & cv2.inRange(r, 128, 255)
+        assert np.array_equal(planes, (b, red, mask)), n
+    for d in range(1, 231, 2):
+        sample = data[:d+1, :3*d+1]
+        patch = np.empty((d, 3*d, 3), np.uint8)
+        pixels.half_pixel(sample, patch)
+        bgr = cv2.cvtColor(sample, cv2.COLOR_BGRA2BGR)
+        assert np.array_equal(patch, cv2.getRectSubPix(bgr, (3*d, d), (3*d/2, d/2))), d
+    print("pixel accelerator passed: 7 reductions, 115 half-pixel samples")
+
+
 def badges(x, y, blue=True):
     image = np.full((640, 640, 4), 60, np.uint8)
     image[:, :, 3] = 255
@@ -36,6 +62,11 @@ def verify(proc):
     for x, y, blue in [(320,274,True),(360,300,True),(360,300,False),(280,220,True),(320,600,True)]:
         image = badges(x,y,blue)
         count, px, py, dx, dy, _ = replay(proc,image)
+        reference = detect_pairs(cv2.cvtColor(image, cv2.COLOR_BGRA2BGR), .79, .64,
+                                 screen_height=1440, focus_size=640)
+        assert count == len(reference), (count, reference)
+        if reference:
+            assert (px, py) == (reference[0].torso_x, reference[0].torso_y)
         if not blue or y+46 >= 640:
             assert (count,px,py,dx,dy)==(0,-1,-1,0,0)
         else:
@@ -111,6 +142,7 @@ def video(proc, path, output, context=False):
 
 
 if __name__ == "__main__":
+    verify_pixels(sys.argv[1])
     for context in (False,True):
         command=[sys.argv[1]] + (["--context"] if context else [])
         with subprocess.Popen(command,stdin=subprocess.PIPE,stdout=subprocess.PIPE,cwd=root) as process:

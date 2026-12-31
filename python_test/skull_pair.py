@@ -7,6 +7,7 @@ import json
 import time
 from dataclasses import dataclass
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 
 import cv2
@@ -47,6 +48,11 @@ class BadgePair:
         return y if 0 <= y < self.image_height else None
 
 
+@lru_cache(maxsize=128)
+def _blue_template(size):
+    return cv2.resize(_pattern, (size, size))
+
+
 def _best_blue(frame: np.ndarray, red: Badge, *, min_gap_ratio: float = 2.53,
                max_gap_ratio: float = 3.13) -> tuple[int, int, int, float] | None:
     """Match the symmetric skull in two navy contrast maps, inside a narrow strip."""
@@ -75,8 +81,7 @@ def _best_blue(frame: np.ndarray, red: Badge, *, min_gap_ratio: float = 2.53,
             return None
         coarse = [cv2.resize(c[:dims[1]*step, :dims[0]*step], dims,
                              interpolation=cv2.INTER_AREA) for c in channels]
-    best = None
-    rank = -1.
+    peaks = []
     tol = max(2, round(.08*d))
     for ratio in (.90, .95, 1., 1.05, 1.10):
         size = round(d*ratio)
@@ -90,7 +95,7 @@ def _best_blue(frame: np.ndarray, red: Badge, *, min_gap_ratio: float = 2.53,
         if right < left or bottom < top:
             continue
         small = round(size/step)
-        tpl = cv2.resize(_pattern, (small, small))
+        tpl = _blue_template(small)
         for index, channel in enumerate(channels):
             if step == 1:
                 patch = channel[top:bottom+size, left:right+size]
@@ -107,29 +112,30 @@ def _best_blue(frame: np.ndarray, red: Badge, *, min_gap_ratio: float = 2.53,
             if not (min_gap_ratio-.01)*size <= gap <= (max_gap_ratio + .01)*size:
                 continue
             quality = score - .25*abs(gap/d-2.82) - abs(cy-red.y)/d
-            if quality <= rank:
-                continue
-            sampled = region[py:py+size, px:px+size, :3]
-            face = cv2.resize(sampled, (26, 26), interpolation=cv2.INTER_AREA)
-            blue, green, red_value = cv2.mean(face[:, :, :3], mask=_face)[:3]
-            if blue < max(green, red_value)+9:
-                continue
-            rank = quality
-            best = cx, cy, size, round(score, 4)
-            if step > 1:
-                refine = (channel, max(left,px-step), min(right,px+step),
-                          max(top,py-step), min(bottom,py+step))
-    if best is not None and step > 1:
-        size = best[2]
-        channel, left, right, top, bottom = refine
+            if quality > -1.:
+                peaks.append((quality, score, channel, size, px, py, left, right, top, bottom))
+
+    # Stable order preserves the first winner on ties. Only the highest
+    # ranked peak passing the original colour test needs full refinement.
+    for _, score, channel, size, px, py, left, right, top, bottom in sorted(
+            peaks, key=lambda peak: -peak[0]):
+        sampled = region[py:py+size, px:px+size]
+        face = cv2.resize(sampled, (26, 26), interpolation=cv2.INTER_AREA)
+        blue, green, red_value = cv2.mean(face, mask=_face)[:3]
+        if blue < max(green, red_value)+9:
+            continue
+        if step == 1:
+            return x0+px+size//2, y0+py+size//2, size, round(score, 4)
+        left, right = max(left, px-step), min(right, px+step)
+        top, bottom = max(top, py-step), min(bottom, py+step)
         patch = channel[top:bottom+size, left:right+size]
-        response = cv2.matchTemplate(patch, cv2.resize(_pattern, (size,size)), cv2.TM_CCOEFF_NORMED)
+        response = cv2.matchTemplate(patch, _blue_template(size), cv2.TM_CCOEFF_NORMED)
         _, score, _, (u,v) = cv2.minMaxLoc(response)
         cx, cy = x0+left+u+size//2, y0+top+v+size//2
         if not (min_gap_ratio-.01)*size <= cx-red.x <= (max_gap_ratio + .01)*size:
             return None
         return cx, cy, size, round(score,4)
-    return best
+    return None
 
 
 def detect_pairs(frame: np.ndarray, red_threshold: float = .79,
@@ -152,8 +158,6 @@ def detect_pairs(frame: np.ndarray, red_threshold: float = .79,
         # Keep its verification patch, including the optional health strip.
         pad = 2*round(64*screen_height/1440)
         red_area = frame[:bottom+pad, :right+pad]
-        if red_area.shape[2] == 4:
-            red_area = cv2.cvtColor(red_area, cv2.COLOR_BGRA2BGR)
     candidates = []
     # detect_red deduplicates in descending score order. A weaker result can
     # never suppress a strict hit, so one scan covers both previous passes.

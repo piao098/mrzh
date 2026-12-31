@@ -10,6 +10,10 @@ namespace mrzh {
 // is a 172px drop plus the 81px icon radius.
 inline constexpr int pair_capture_size=1000;
 inline constexpr CaptureMargin pair_margin{304,254};
+struct PairStats {
+  int red_candidates{}, blue_searches{}, blue_matches{}, outside_focus{};
+  double red_ms{}, blue_ms{};
+};
 // One interpreter per process, constructed and called on the capture thread.
 class PairDetector {
  public:
@@ -18,7 +22,8 @@ class PairDetector {
   PairDetector(const PairDetector&) = delete;
   PairDetector& operator=(const PairDetector&) = delete;
   std::vector<Detection> infer(const Frame& frame, int screen_height,
-                               float red, float blue, double& elapsed_ms, int focus_size);
+                               float red, float blue, double& elapsed_ms, int focus_size,
+                               PairStats* stats=nullptr);
  private:
   struct State;
   std::unique_ptr<State> state_;

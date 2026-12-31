@@ -1,5 +1,24 @@
 # Testing
 
+## Detector replay — 2026-12-31
+
+Goal: mean `PairDetector::infer` below 5 ms on **fixed baseline-positive frames**. Windows i7-13650HX, Release, OpenCV 4.14.0, simulated output. 2560×1440 recordings from 2026-12-30, BGRA crop (780,220) 1000×1000, screen height 1440, focus 392, thresholds .79/.64. A = `14.58.33.03` frames 1800–3902 inclusive. B = `01.31.32.02`, 120 frames each from 1920,6420,6540,6660,7560,9450,9720. No duplicate intervals. Eight warmup calls before timing. No decoding, crop conversion, IPC, lock selection, capture or input time included. Python validation runs independently; its red/blue timing columns do not sum to `native_ms`.
+
+| Predecoded in groups of 64, one infer per frame | n | mean ms | p50 | p95 | p99 | max |
+|---|---:|---:|---:|---:|---:|---:|
+| Reference, fixed positives | 745 | 6.788 | 6.403 | 10.581 | 12.650 | 20.826 |
+| Optimized, fixed positives | 745 | 4.456 | 4.368 | 6.394 | 7.523 | 10.246 |
+| Reference, all | 2943 | 5.306 | 5.054 | 9.636 | 12.155 | 20.826 |
+| Optimized, all | 2943 | 3.366 | 3.291 | 5.879 | 7.277 | 10.246 |
+
+Same native binary and performance-core policy in both grouped runs. Only Python matcher version changed, including use of the native pixel routines. A (453 positives): 6.343 → 4.337 ms; B (292): 7.479 → 4.641 ms. Combined mean reduced 34.4%; 532/745 optimized positives below 5 ms. All non-timing fields matched on 2943 frames, including 763 pairs on 745 frames (18 multi-pair): Python scores/centres/diameters, stage counts, native pair count, selected point and simulated deltas. Agreement with prior outputs is not a labeled accuracy measurement. Independent runs are sensitive to load and CPU scheduling.
+
+Interleaved decode, native, Python per frame (`--batch 1`): original baseline with empty-blue-region fix vs final, positives mean 6.982 → 4.606 ms, p95 11.158 → 6.566 ms. Final positive means A/B 4.334/5.028 ms, all frames combined 3.477 ms. This mode can still exceed 5 ms on an individual clip. An intermediate vertical-stack variant measured 5.288 ms combined; no in-game latency claim.
+
+Reproduce in PowerShell at the project root after `scripts/build_cpp.ps1 -BuildDirectory build_latency` and `. .\scripts\runtime_env.ps1`. Set `$env:PYTHONPATH=(Resolve-Path build_latency).Path` to include the accelerator in Python validation. Use `.venv\Scripts\python.exe scripts\bench_pair.py build_latency\pair_replay.exe <video> <new.csv> --batch 64` for A; add `--segments` for B. Use `--baseline <reference.csv>` for exact comparison and fixed-positive statistics. To restore the reference algorithm, use the two Python matcher files from `97a9ace` in a separate checkout with the same native build. That reference moves the empty-window check before colour conversion to avoid a crash in the unpatched version. Without `_pair_pixels.pyd`, the optimized matcher uses the OpenCV path.
+
+Local evidence `runs/five/`: `ref_{main,other}.csv`, `stream_{main,other}.csv` (grouped); `before_{main,other}.csv`, `edge_{main,other}.csv` (interleaved); `summary.json`. `scripts/check_pair.py` passed against the rebuilt launcher target `build_diag/pair_replay.exe`, including 7 reductions, 115 odd diameters and synthetic pair/focus cases. No real input or desktop control.
+
 ## Native paired detector
 
 - Historical, superseded capture-margin trial: on the same 1440p recording, seven 120-frame intervals (840 frames) were replayed with a 1000×1000 effective focus plus outer margins. It reported 516 paired frames versus 209 for the 640 focus. That was not the requested final capture geometry; the implementation below now uses a total 1000×1000 capture.

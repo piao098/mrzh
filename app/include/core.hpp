@@ -4,7 +4,11 @@
 #include <vector>
 
 namespace mrzh {
-struct BadgeCenters { int red_x, red_y, blue_x, blue_y; };
+struct BadgeCenters {
+  int red_x, red_y, blue_x, blue_y;
+  float red_score{}, blue_score{};
+  int red_diameter{}, blue_diameter{};
+};
 struct Detection {
   float x1{}, y1{}, x2{}, y2{}, confidence{};
   int class_id{};
