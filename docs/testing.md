@@ -11,7 +11,7 @@ The feedback branch was tested against the 20:09:55–20:19:55 section of `runs/
 | Simulated frames over 20 px | 799 | 739 |
 | Command direction reversals | 105 | 54 |
 
-The candidate reduces repeated control and large-error occupancy in this fitted replay. State sign-crossings increased in the fitted model, so the result is evidence for a supervised live test, not proof of final lock quality. The replay and fitted plant are in `runs/feedback/search.py`, `runs/feedback/search.json` and `runs/feedback/plant_sim.json`.
+The candidate reduces repeated control and large-error occupancy in this fitted replay. State sign-crossings increased in the fitted model, so the result is evidence for a supervised live test, not proof of final lock quality. The replay and fitted plant search are in `runs/feedback/search.py` and `runs/feedback/search.json`.
 
 Native checks after the change: `mrzh_core_tests.exe` passed, including pending-credit decay and no-estimated-reversal assertions; `scripts/check_pair.py build_feedback/pair_replay.exe` passed; the C++ build and a two-frame native headless launch completed in the first build before later rebuilds. An interactive game run is still required to validate real lock stability.
 
