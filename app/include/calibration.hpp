@@ -1,5 +1,6 @@
 #pragma once
 #include "config.hpp"
+#include "probe.hpp"
 #include "pair_detector.hpp"
 #include "preview.hpp"
 #include <cmath>
@@ -10,7 +11,8 @@ class Calibration {
   using Time=SentMotion::Time;
   Config& config;
   Time start{};
-  bool active{},program{};
+  bool active{},program{},confirmed{};
+  Probe probe;
   void load(const std::string& key,SentMotion::Response& r){
     const auto get=[&](const char* suffix,float fallback,float low,float high){
       const float v=config.get_float("camera",key+suffix,fallback);
@@ -23,6 +25,17 @@ class Calibration {
   Camera camera;
   explicit Calibration(Config& cfg):config(cfg){load("hand",camera.hand);load("auto",camera.automatic);}
   bool running() const{return active;}
+  bool automatic() const{return active&&program;}
+  bool measuring() const{return automatic()&&confirmed;}
+  void confirm(PreviewWindow& panel){
+    confirmed=true;
+    panel.calibration_status(L"程序标定中，请保持静止\n再按开关键或 F12 停止",true);
+  }
+  SentMotion::Counts step(Time now,const SyncFrame& row,bool pending){
+    if(!measuring())return {};
+    if(start==Time{}){start=now;probe.start(row.automatic.counts);}
+    return probe.step(int(std::chrono::duration_cast<std::chrono::milliseconds>(now-start).count()),row.automatic.counts,pending);
+  }
   std::string settings() const{
     const auto describe=[](const SentMotion::Response& r){return std::to_string(r.scale[0])+","+std::to_string(r.scale[1])+","+std::to_string(r.delay_ms)+","+std::to_string(r.spread_ms);};
     return "hand="+describe(camera.hand)+" auto="+describe(camera.automatic);
@@ -34,21 +47,23 @@ class Calibration {
     if(active){stop(pair,panel,L"已取消标定，保留原值");return;}
     if(folder.empty()){panel.calibration_status(L"无法创建标定记录",false);return;}
     if(!panel.raw_available()){panel.calibration_status(L"物理鼠标未接入，无法区分两路输入",false);return;}
-    pair.calibration_start(folder);start={};active=true;program=automatic;remaining=0;
-    panel.calibration_status(program?L"切回游戏开启辅瞄，站定不动鼠标\n跟随移动目标，采集 30 秒":L"请切回游戏，朝静物左右、上下\n来回移动鼠标，共 15 秒",true);
+    if(automatic&&!panel.output_armed()){panel.calibration_status(L"程序标定需要开启前台输入授权",false);return;}
+    pair.calibration_start(folder);start={};active=true;program=automatic;confirmed=false;remaining=0;
+    panel.calibration_status(program?L"站定对准静物，回游戏按开关键\n镜头自动小幅移动 12 秒，再按停止":L"请切回游戏，朝静物左右、上下\n来回移动鼠标，共 15 秒",true);
   }
   bool process(PairDetector& pair,PreviewWindow& panel,const Frame& frame,Time ready,Time read,
                const SyncFrame& row,const std::function<void()>& persist){
+    if(program&&!confirmed)return false;
     if(start==Time{})start=ready;
     const auto ms=[](Time t){return std::chrono::duration<double,std::milli>(t.time_since_epoch()).count();};
     const double elapsed=ms(ready)-ms(start);
     pair.calibration_sample(frame,ms(ready),ms(read),row);
-    const int seconds=program?30:15;
+    const int seconds=program?Probe::duration_ms/1000:15;
     if(elapsed<seconds*1000){
       const int left=seconds-int(elapsed/1000);
       if(left!=remaining){
         remaining=left;
-        const std::wstring tip=program?L"开启辅瞄，站定不动鼠标跟随目标":L"朝静物左右、上下移动鼠标";
+        const std::wstring tip=program?L"自动标定中，请保持静止":L"朝静物左右、上下移动鼠标";
         panel.calibration_status(tip+L"\n剩余 "+std::to_wstring(left)+L" 秒",true);
       }
       return false;
@@ -68,7 +83,10 @@ class Calibration {
       next.set("camera",key+"_ms",std::to_string(r.delay_ms));
       next.set("camera",key+"_width",std::to_string(r.spread_ms));
     };
-    if(program)apply(4,"auto",L" 程序",candidate.automatic);
+    if(program){
+      // Shared timing: do not replace a working channel with a partial fit.
+      if(fit[4]>0 && fit[5]>0)apply(4,"auto",L" 程序",candidate.automatic);
+    }
     else apply(0,"hand",L" 手动",candidate.hand);
     if(!changed.empty()){
       std::swap(next,config);

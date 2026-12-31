@@ -27,7 +27,7 @@ class SentMotion {
     XY hand{},follow{};
     bool sync{};
   };
-  struct Sample { XY visible{},pending{}; std::array<long long,2> counts{}; };
+  struct Sample { XY visible{},pending{}; std::array<long long,2> counts{}; Time last_send{}; };
   Sample sample(Time ready,Response response) const {
     Sample s{{},unseen(ready,{},response),total_};
     for(int a=0;a<2;++a)s.visible[a]=float(total_[a])*response.scale[a]-s.pending[a];

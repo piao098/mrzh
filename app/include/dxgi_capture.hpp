@@ -20,6 +20,16 @@ struct Frame {
   std::uint64_t capture_sequence{}, capture_skipped{};
   unsigned capture_timeouts{};
   std::uint64_t desktop_sequence{};
+  bool same_crop(const Frame& other) const {
+    if(width!=other.width||height!=other.height||bgra.size()!=other.bgra.size())return false;
+    // Fast rejection only. Sparse probes alone can miss a moving badge.
+    if(bgra.empty())return true;
+    for(std::size_t i=1;i<=16;++i){
+      const auto p=bgra.size()*i/17;
+      if(bgra[p]!=other.bgra[p])return false;
+    }
+    return bgra==other.bgra;
+  }
 };
 struct CaptureMargin {
   int x{}, y{}; // per side, expressed in 1440p pixels

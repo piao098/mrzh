@@ -19,7 +19,7 @@ def fit(rows):
              (invalid[end] == invalid[start]) & (t > t[0]+180))
     if data.shape[1] > 9:
         # Ignore movement and its tail in calibration only, never in tracking.
-        busy = np.cumsum(data[:, 9] != 0)
+        busy = np.cumsum((data[:, 9].astype(int) & 12) != 0)
         before = np.searchsorted(t, t[start]-400)
         valid &= busy[end] == np.r_[0, busy][before]
     # Exclude windows with activity from the other source, including its delay tail.
@@ -31,6 +31,17 @@ def fit(rows):
         other = data[:, 4-2*source:6-2*source]
         travel = np.cumsum(np.abs(np.diff(other, axis=0, prepend=other[:1])).sum(axis=1))
         clean = valid & (travel[right] == travel[left])
+        # One confirmed send per probe slot. Reconstruct the step at send
+        # time instead of spreading it between consecutive input snapshots.
+        events = None
+        if source == 1 and data.shape[1] > 10:
+            changed = np.flatnonzero(np.any(np.diff(counts, axis=0), axis=1))+1
+            if not len(changed):
+                continue
+            stamps = data[changed, 10]
+            if np.any(stamps<=read[changed-1]) or np.any(stamps>read[changed]):
+                continue
+            events = (stamps, counts[np.r_[0,changed]])
         axes = []
         for axis in range(2):
             use = np.flatnonzero(clean & (np.abs(observed[:, axis]) >= 3))
@@ -44,7 +55,11 @@ def fit(rows):
                 continue
             # Uniform response over a short interval, sampled at five midpoints.
             grid = np.arange(-120, 25, 2)
-            curves = np.array([np.interp(t+offset, read, counts[:, axis]) for offset in grid])
+            if events is None:
+                curves = np.array([np.interp(t+offset, read, counts[:, axis]) for offset in grid])
+            else:
+                stamps, values = events
+                curves = values[np.searchsorted(stamps, t[None,:]+grid[:,None], side='right'), axis]
             curves -= curves[:, start]
             candidates = []
             for delay in range(12, 97, 2):
@@ -63,11 +78,25 @@ def fit(rows):
                 continue
             _, delay, width, gain, held = min(candidates)
             if held < .45*np.minimum(np.abs(y[test]), 40).mean():
-                axes.append((axis, delay, width, gain))
+                axes.append((axis, delay, width, gain, test))
         if axes and (len(axes)==1 or abs(axes[0][1]-axes[1][1]) <= 16):
-            for axis, _, _, gain in axes:
+            delay, width = np.median([a[1:3] for a in axes], axis=0)
+            if events is not None:
+                if len(axes) != 2:
+                    continue
+                # Validate the actual shared response used by the controller.
+                for axis, _, _, gain, test in axes:
+                    times = t[:,None]-delay+np.arange(-2,3)*width/5
+                    pred = values[np.searchsorted(stamps, times, side='right'),axis].mean(axis=1)
+                    residual = observed[test,axis]-gain*(pred[test]-pred[start[test]])
+                    if np.abs(residual).mean() >= .45*np.abs(observed[test,axis]).mean():
+                        break
+                else:
+                    result[source] = [axes[0][3], axes[1][3], delay, width]
+                continue
+            for axis, _, _, gain, _ in axes:
                 result[source, axis] = gain
-            result[source, 2:] = np.median([a[1:3] for a in axes], axis=0)
+            result[source, 2:] = delay, width
     return result
 
 
@@ -79,7 +108,7 @@ class Session:
         self.screen = np.zeros(2)
         self.window = cv.createHanningWindow((320, 320), cv.CV_32F)
 
-    def sample(self, pixels, width, height, ready, read, hx, hy, ax, ay, motion=0):
+    def sample(self, pixels, width, height, ready, read, hx, hy, ax, ay, motion=0, sent=0):
         frame = np.frombuffer(pixels, np.uint8).reshape(height, width, 4)
         small = cv.resize(frame, (320, 320), interpolation=cv.INTER_AREA)
         gray = cv.cvtColor(small, cv.COLOR_BGRA2GRAY).astype(np.float32)
@@ -91,12 +120,12 @@ class Session:
             else:
                 quality = 0.
         self.previous = gray
-        self.rows.append([ready, read, hx, hy, ax, ay, *self.screen, quality, motion])
+        self.rows.append([ready, read, hx, hy, ax, ay, *self.screen, quality, motion, sent])
 
     def finish(self):
         path = self.folder / f'calibration-{int(self.rows[0][0])}.csv'
         with path.open('w', newline='') as file:
             writer = csv.writer(file)
-            writer.writerow('ready_ms,read_ms,hand_x,hand_y,auto_x,auto_y,scene_x,scene_y,quality,motion'.split(','))
+            writer.writerow('ready_ms,read_ms,hand_x,hand_y,auto_x,auto_y,scene_x,scene_y,quality,motion,sent_ms'.split(','))
             writer.writerows(self.rows)
         return tuple(map(float, fit(self.rows).ravel()))

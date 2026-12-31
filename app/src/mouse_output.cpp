@@ -70,7 +70,7 @@ SentMotion::Sample MouseOutput::sample(SentMotion::Time ready,SentMotion::Respon
   auto s=sent_motion_.sample(ready,response);
   // Calibration needs session totals across hotkey resets, while tracking
   // intentionally starts a new local reference whenever the history resets.
-  s.counts={sent_x_,sent_y_};
+  s.counts={sent_x_,sent_y_};s.last_send=last_success_;
   return s;
 }
 SentMotion::XY MouseOutput::unseen(SentMotion::Time ready) const {
@@ -107,7 +107,7 @@ void MouseOutput::run(std::stop_token stop){
     const auto done=std::chrono::steady_clock::now();
     {
       std::scoped_lock lock(mutex_);target_window_=target.handle;last_send_count_=sent_count;last_error_=error;if(sent_count==1U){last_sent_=delta;++sent_count_;sent_x_+=delta[0];sent_y_+=delta[1];}else {last_sent_={};++failed_count_;}in_flight_=false;
-      if(sent_count==1U)sent_motion_.record(send_at,delta);
+      if(sent_count==1U){sent_motion_.record(send_at,delta);last_success_=send_at;}
       if(sink_)sink_({move.sequence,move.frame_id,move.delta,last_sent_,sent_count==1U?MouseEventStatus::sent:MouseEventStatus::rejected,error,sent_count,target.handle,move.requested_at,done,send_at});
     }
     send_finished_.notify_all();

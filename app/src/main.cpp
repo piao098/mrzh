@@ -151,7 +151,6 @@ int main(int argc,char** argv){
   mrzh::KalmanTracker tracker(active.process_noise,active.measurement_noise);mrzh::TargetLock target_lock;
   mrzh::SyncTrack sync;
   mrzh::MotionHints hints;
-  std::optional<std::uint64_t> last_desktop;
   std::vector<mrzh::Detection> detections;
   mrzh::Calibration calibration(config);
   const auto& camera=calibration.camera;
@@ -187,7 +186,7 @@ int main(int argc,char** argv){
   }
   runtime_log("camera raw="+std::to_string(preview&&preview->raw_available())+" "+calibration.settings());
   const auto calibration_error=[&](const std::exception& e){
-    runtime_log(e.what());calibration.stop(*pair,*preview,L"标定失败，请检查日志");
+    mouse_output.reset();runtime_log(e.what());calibration.stop(*pair,*preview,L"标定失败，请检查日志");
   };
   std::unique_ptr<mrzh::LatestCapture> latest_capture;
   if(preview)latest_capture=std::make_unique<mrzh::LatestCapture>(capture,config.get_int("capture","timeout_ms",100));
@@ -196,7 +195,14 @@ int main(int argc,char** argv){
   const std::string input_mode=preview?"key_state_no_hooks":"disabled_headless";
   const auto refresh_input=[&]{
    if(!preview)return;
-   const auto events=hotkey.refresh();
+   const auto events=hotkey.refresh(!calibration.running());
+   if(events.presses && calibration.running()){
+    const auto foreground=GetForegroundWindow();
+    if(events.presses==1 && calibration.automatic() && !calibration.measuring() && foreground &&
+       mrzh::matches_game(foreground,game_exe,game_class) && preview->output_armed()){
+      calibration.confirm(*preview);runtime_log("program probe confirmed");
+    }else calibration.stop(*pair,*preview,L"已取消标定，保留原值");
+   }
    if(events.stop){
     if(preview->output_armed())runtime_log("emergency stop: output disarmed");
     preview->set_output_armed(false);
@@ -213,12 +219,13 @@ int main(int argc,char** argv){
   auto previous=std::chrono::steady_clock::now(),diagnostic_previous=previous;int frames=0;bool frame_dumped=false;MouseDiagnostic mouse_diagnostic;mouse_diagnostic.reset(mouse_output);if(preview)mouse_diagnostic_log("session started; input="+input_mode+"; output=foreground_sendinput; target="+input_executable);
   auto panel_refresh_previous=previous-std::chrono::milliseconds(20);
   auto visual_refresh_previous=previous-std::chrono::milliseconds(33);
-  mrzh::Frame frame; // retain the pixel allocation across captures
+  mrzh::Frame frame,incoming; // retain the previous crop by swapping buffers
   std::uint64_t capture_cursor=0;
   unsigned timeouts=0;
   while(frame_limit<=0||frames<frame_limit){
    if(preview&&!preview->pump()){runtime_log("normal exit requested: "+utf8(preview->close_reason()));break;}
    if(preview&&preview->consume_bind_request()){
+    if(calibration.running())calibration.stop(*pair,*preview,L"重新绑定，标定取消");
     hotkey.begin_capture();
     tracker.reset();target_lock.reset();sync.reset();controller.reset();mouse_output.reset();
    }
@@ -245,8 +252,10 @@ int main(int argc,char** argv){
    if(preview && pair){
     if(auto request=preview->consume_calibration()){
      try{
-      calibration.button(*pair,*preview,trace.directory().string(),*request);
-      if(calibration.running())runtime_log(*request?"calibration started auto":"calibration started hand");
+      if(!calibration.running() && (hotkey.enabled()||hotkey.capturing())){
+        preview->calibration_status(L"请先关闭辅瞄并结束按键绑定",false);
+      }else calibration.button(*pair,*preview,trace.directory().string(),*request);
+      if(calibration.running())runtime_log(*request?"program probe awaiting confirmation":"calibration started hand");
      }catch(const std::exception& e){calibration_error(e);}
     }
    }
@@ -260,16 +269,20 @@ int main(int argc,char** argv){
    row.grab_start=std::chrono::steady_clock::now();
    std::string error;mrzh::CaptureResult capture_result=mrzh::CaptureResult::frame;
    if(latest_capture){
-    const auto event=latest_capture->next(frame,capture_cursor,error);
+    const auto event=latest_capture->next(incoming,capture_cursor,error);
+    if(event==mrzh::CaptureSignal::frame)std::swap(frame,incoming);
     if(event==mrzh::CaptureSignal::recoverable_error){capture_result=mrzh::CaptureResult::recoverable_error;}
     else if(event==mrzh::CaptureSignal::recovered){
      if(overlay)overlay->reposition(capture.capture_left(),capture.capture_top(),capture.capture_width(),capture.capture_height());
      runtime_log("DXGI capture recovered; aim state preserved; "+capture.description());continue;
     }else if(event==mrzh::CaptureSignal::fatal_error){capture_result=mrzh::CaptureResult::fatal_error;}
-   }else capture_result=capture.grab(frame,config.get_int("capture","timeout_ms",100),error);
+   }else{
+    capture_result=capture.grab(incoming,config.get_int("capture","timeout_ms",100),error);
+    if(capture_result==mrzh::CaptureResult::frame)std::swap(frame,incoming);
+   }
    row.ready=std::chrono::steady_clock::now();
    if(capture_result==mrzh::CaptureResult::timeout){++timeouts;continue;}
-   if(capture_result==mrzh::CaptureResult::recoverable_error){mouse_output.reset();tracker.reset();target_lock.reset();sync.reset();controller.reset();if(preview)preview->set_output_status(L"画面采集中断，鼠标输出已暂停，正在自动恢复",true);runtime_log(error);if(!latest_capture){Sleep(250);std::string recovery_error;if(capture.recover(recovery_error)){if(overlay)overlay->reposition(capture.capture_left(),capture.capture_top(),capture.capture_width(),capture.capture_height());runtime_log("DXGI capture recovered; aim state preserved; "+capture.description());}else runtime_log("DXGI recovery retry failed: "+recovery_error);}continue;}
+   if(capture_result==mrzh::CaptureResult::recoverable_error){if(calibration.running())calibration.stop(*pair,*preview,L"采集异常，标定已停止");frame.bgra.clear();mouse_output.reset();tracker.reset();target_lock.reset();sync.reset();controller.reset();if(preview)preview->set_output_status(L"画面采集中断，鼠标输出已暂停，正在自动恢复",true);runtime_log(error);if(!latest_capture){Sleep(250);std::string recovery_error;if(capture.recover(recovery_error)){if(overlay)overlay->reposition(capture.capture_left(),capture.capture_top(),capture.capture_width(),capture.capture_height());runtime_log("DXGI capture recovered; aim state preserved; "+capture.description());}else runtime_log("DXGI recovery retry failed: "+recovery_error);}continue;}
    if(capture_result==mrzh::CaptureResult::fatal_error)throw std::runtime_error(error);
    if(!dump_frame_path.empty()&&!frame_dumped){save_bmp(frame,dump_frame_path);frame_dumped=true;std::cout<<"captured_frame="<<std::filesystem::absolute(dump_frame_path).string()<<'\n';}
    const auto now=std::chrono::steady_clock::now();const float dt=std::chrono::duration<float>(now-previous).count();previous=now;double inference_ms=0;
@@ -277,13 +290,18 @@ int main(int argc,char** argv){
    const auto path=movement_path(active.movement_path);
    const bool dual=paired&&path==mrzh::AimmyPath::sync;
    row.desktop_sequence=frame.desktop_sequence;
-   row.sync.fresh=!dual || !last_desktop || *last_desktop!=frame.desktop_sequence;
-   if(dual)last_desktop=frame.desktop_sequence;else last_desktop.reset();
+   const bool desktop_update=incoming.bgra.empty() || frame.desktop_sequence!=incoming.desktop_sequence;
+   // An unrelated window can present while all pixels in the game crop stay fixed.
+   row.crop_repeat=dual && desktop_update && frame.same_crop(incoming);
+   row.sync.fresh=!dual || (desktop_update && !row.crop_repeat);
    if(row.sync.fresh)detections=paired?pair->infer(frame,capture.desktop_height(),active.confidence,active.iou,inference_ms,pair_focus,&row.stats)
                          :person->infer(frame,inference_ms);
    // Apply taps and emergency stops observed during inference before output.
    refresh_input();
    const bool output_armed=preview&&preview->output_armed();
+   if(calibration.automatic()&&!output_armed){
+    mouse_output.reset();calibration.stop(*pair,*preview,L"已关闭输入，程序标定停止");
+   }
    if(preview && paired){
     HWND fg=GetForegroundWindow();
     if(fg!=active_game){
@@ -297,8 +315,7 @@ int main(int argc,char** argv){
     if(active_game && (dual||calibration.running())){
       if(!hotkey.capturing()){
         using K=mrzh::MotionKeys;
-        const unsigned held=(hotkey.down('A')?K::left:0u)|(hotkey.down('D')?K::right:0u)|
-          (hotkey.down(VK_SPACE)?K::jump:0u)|(hotkey.down(VK_CAPITAL)?K::dash:0u);
+        const unsigned held=(hotkey.down(VK_SPACE)?K::jump:0u)|(hotkey.down(VK_CAPITAL)?K::dash:0u);
         row.sync.keys=hints.sample(held,row.ready);
       }else hints={};
       row.sync.hand=preview->hand.sample(row.ready,camera.hand);
@@ -334,7 +351,16 @@ int main(int argc,char** argv){
    row.decision=std::chrono::steady_clock::now();
    row.frame=static_cast<std::uint64_t>(frames)+1;
    row.aim=hotkey.enabled();row.armed=output_armed;
-   if(output_armed&&row.aim&&target&&(!dual||active_game))
+   row.probe=calibration.measuring()&&output_armed&&active_game;
+   if(row.probe){
+    if(desktop_update){
+      const auto snapshot=mouse_output.snapshot();
+      const bool busy=snapshot.pending || snapshot.sent_x!=row.sync.automatic.counts[0] || snapshot.sent_y!=row.sync.automatic.counts[1];
+      const auto step=calibration.step(row.ready,row.sync,busy);
+      control_x=float(step[0]);control_y=float(step[1]);
+      if(step[0]||step[1])move_result=mouse_output.move(control_x,control_y,row.frame,&row.sequence);
+    }
+   }else if(output_armed&&row.aim&&target&&(!dual||active_game))
     move_result=mouse_output.move(control_x,control_y,row.frame,&row.sequence,budget);
    else if(row.sync.fresh||!output_armed||!row.aim||!active_game)
     mouse_output.reset(output_armed&&row.aim&&mrzh::uses_budget(path));
@@ -347,10 +373,10 @@ int main(int argc,char** argv){
    row.detections=static_cast<int>(detections.size());row.target=target;
    row.control_x=control_x;row.control_y=control_y;row.settings=active;
    trace.record(row);
-   if(calibration.running() && active_game && row.sync.fresh){
+   if(calibration.running() && active_game && desktop_update){
     try{
       if(calibration.process(*pair,*preview,frame,row.ready,input_read,row.sync,persist)){
-        sync.reset();controller.reset();tracker.reset();runtime_log("calibration ended "+calibration.settings());
+        mouse_output.reset();sync.reset();controller.reset();tracker.reset();runtime_log("calibration ended "+calibration.settings());
       }
     }catch(const std::exception& e){calibration_error(e);}
    }
@@ -358,7 +384,7 @@ int main(int argc,char** argv){
    if(preview&&row.sync.fresh&&now-visual_refresh_previous>=std::chrono::milliseconds(33)){
     visual_refresh_previous=now;
     const auto output_state=mouse_output.snapshot();
-    if(!output_armed)preview->set_output_status(L"真实输入：关（F12 紧急停止）",true);else if(!hotkey.enabled())preview->set_output_status(L"真实输入：已就绪，等待开启辅瞄",false);else if(!target)preview->set_output_status(L"真实输入：已就绪，等待识别目标",false);else if(output_state.last_error==ERROR_NOT_FOUND&&!output_state.pending)preview->set_output_status(L"真实输入：未找到 "+wide(input_executable)+L" 游戏窗口",true);else if(output_state.last_error==ERROR_NOT_READY&&!output_state.pending)preview->set_output_status(L"真实输入：请先切回游戏前台",true);else if(output_state.failed_count>0&&output_state.last_send_count==0&&!output_state.pending)preview->set_output_status(L"真实输入：发送失败，请尝试管理员运行",true);else preview->set_output_status(L"真实输入：工作中（F12 紧急停止）",false);
+    if(row.probe)preview->set_output_status(L"正在程序标定，再按开关键停止",false);else if(!output_armed)preview->set_output_status(L"真实输入：关（F12 紧急停止）",true);else if(!hotkey.enabled())preview->set_output_status(L"真实输入：已就绪，等待开启辅瞄",false);else if(!target)preview->set_output_status(L"真实输入：已就绪，等待识别目标",false);else if(output_state.last_error==ERROR_NOT_FOUND&&!output_state.pending)preview->set_output_status(L"真实输入：未找到 "+wide(input_executable)+L" 游戏窗口",true);else if(output_state.last_error==ERROR_NOT_READY&&!output_state.pending)preview->set_output_status(L"真实输入：请先切回游戏前台",true);else if(output_state.failed_count>0&&output_state.last_send_count==0&&!output_state.pending)preview->set_output_status(L"真实输入：发送失败，请尝试管理员运行",true);else preview->set_output_status(L"真实输入：工作中（F12 紧急停止）",false);
    }
    ++frames;const int print_every=config.get_int("display","print_every",30);if(frames==1||frames%print_every==0)std::cout<<"frame="<<frames<<" aim="<<(hotkey.enabled()?"on":"off")<<" detections="<<detections.size()<<" inference_ms="<<inference_ms<<" control="<<control_x<<','<<control_y<<" aimmy_sensitivity="<<active.aimmy_sensitivity<<" ema="<<(active.ema_enabled?"on":"off")<<'\n';
    if(row.sync.fresh&&now-visual_refresh_previous<std::chrono::milliseconds(1)){

@@ -9,7 +9,7 @@ struct Camera {
 // Physical key state only. A key transition can qualify an observed change,
 // never create a displacement or reset the track.
 struct MotionKeys {
-  enum : unsigned { left=1, right=2, jump=4, dash=8 };
+  enum : unsigned { jump=4, dash=8 };
   unsigned held{},pressed{};
   SentMotion::XY hint{};
 };
@@ -25,7 +25,7 @@ struct SyncFrame {
   SentMotion::Sample hand,automatic;
   XY camera{},velocity{},lead{},command{};
   MotionKeys keys{};
-  XY confidence{},key_cut{};
+  XY confidence{},key_cut{},brake{};
   float age_ms{},near_factor{};
   bool fresh{true};
   SentMotion::XY pending() const{return {automatic.pending[0]+hand.pending[0],automatic.pending[1]+hand.pending[1]};}

@@ -1,4 +1,5 @@
 #include "sync.hpp"
+#include "probe.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -12,6 +13,18 @@
 int main(int argc,char** argv){
   using namespace mrzh;
   using namespace std::chrono;
+  if(argc==2 && std::string_view(argv[1])=="--probe"){
+    Probe test;
+    Probe::Totals sent{};test.start(sent);
+    int last=0;
+    for(int ms=0;ms<=Probe::duration_ms;ms+=8){
+      std::cout<<ms<<' '<<ms+3<<' '<<sent[0]<<' '<<sent[1]<<' '<<last<<'\n';
+      const auto move=test.step(ms,sent,false);
+      if(move[0]||move[1])last=ms+4;
+      for(int a=0;a<2;++a)sent[a]+=move[a];
+    }
+    return sent==Probe::Totals{}?0:1;
+  }
   // Replay only observed points and camera increments, without generating
   // inputs. This measures extrapolation error, not a new closed-loop run.
   if(argc==2 && std::string_view(argv[1])=="--observe"){

@@ -14,7 +14,7 @@ class Hotkey {
   struct Events {unsigned presses{};bool stop{};};
   void start_sampling();
   void sample();
-  [[nodiscard]] Events refresh();
+  [[nodiscard]] Events refresh(bool toggle=true);
   void begin_capture();
   std::optional<int> poll_capture();
   [[nodiscard]] bool capturing() const{return capturing_;}

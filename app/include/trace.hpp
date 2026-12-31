@@ -20,7 +20,7 @@ struct FrameTrace {
   PairStats stats;
   int detections{};
   std::optional<Detection> target;
-  bool aim{},armed{};
+  bool aim{},armed{},crop_repeat{},probe{};
   float control_x{},control_y{};
   SentMotion::XY unseen{};
   SyncFrame sync;

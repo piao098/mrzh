@@ -21,6 +21,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Q timer tests failed' }
     & (Join-Path $root 'build\mrzh_core_tests.exe')
     if ($LASTEXITCODE -ne 0) { throw 'C++ core tests failed' }
+    & $python scripts/check_probe.py
+    if ($LASTEXITCODE -ne 0) { throw 'Camera probe replay failed' }
     & $python scripts/check_pair.py build/pair_replay.exe
     if ($LASTEXITCODE -ne 0) { throw 'Native badge replay failed' }
     & (Join-Path $root 'build\mrzh_overlay_tests.exe')

@@ -29,13 +29,13 @@ void Hotkey::sample(){
   std::scoped_lock lock(mutex_);
   sample_locked();
 }
-Hotkey::Events Hotkey::refresh(){
+Hotkey::Events Hotkey::refresh(bool toggle){
   std::scoped_lock lock(mutex_);
   sample_locked();
   const auto events=pending_;
   pending_={};
   if(events.stop){enabled_=false;capturing_=false;}
-  else if(events.presses%2!=0)enabled_=!enabled_;
+  else if(toggle&&events.presses%2!=0)enabled_=!enabled_;
   return events;
 }
 void Hotkey::begin_capture(){

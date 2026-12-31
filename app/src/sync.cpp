@@ -8,9 +8,9 @@ float ms(SyncTrack::Time a,SyncTrack::Time b){return std::chrono::duration<float
 float gap(const Detection& d){return d.badges?float(d.badges->blue_x-d.badges->red_x):0.f;}
 }
 MotionKeys MotionHints::sample(unsigned held,SentMotion::Time now){
+  held&=MotionKeys::jump|MotionKeys::dash; // ignore retired bits in old traces
   MotionKeys k{held,held & ~previous_};
-  // AD start, stop and switch; jump/dash only on the physical down edge.
-  if(((held^previous_)&(k.left|k.right)) || (k.pressed&k.dash))changed_[0]=now;
+  if(k.pressed&k.dash)changed_[0]=now;
   if(k.pressed&(k.jump|k.dash))changed_[1]=now;
   previous_=held;
   for(int a=0;a<2;++a)if(changed_[a])
@@ -75,7 +75,7 @@ std::optional<Detection> SyncTrack::update(const std::vector<Detection>& points,
   row.state=!last_?SyncFrame::acquired:missing_?SyncFrame::resumed:SyncFrame::continued;
   // Badge separation is a proxy for apparent size, not metric depth.
   row.near_factor=std::clamp((gap(*selected)-300.f)/140.f,0.f,1.f);
-  if(!last_ || missing_ || row.age_ms>48.f || !lock){count_=0;velocity_={};}
+  if(!last_ || missing_ || row.age_ms>48.f || !lock)count_=0;
   // Compare the two halves of a short time window. An inconsistent axis
   // loses its lead immediately; no synthetic position enters the history.
   velocity_={};
@@ -110,6 +110,23 @@ std::optional<Detection> SyncTrack::update(const std::vector<Detection>& points,
         // Acceleration and reversals already have their own visual response.
         const float slower=std::clamp((std::abs(v0*row.age_ms)-std::abs(last_step)-4.f)/8.f,0.f,1.f);
         if(velocity_[a]!=0)row.key_cut[a]=.30f*row.keys.hint[a]*slower;
+        // A relative stop is visible even without a key or a known depth.
+        // The close-range model gives the most recent observation more
+        // weight. Ignore small steps and limit the effect to extrapolation.
+        const float expected=std::abs(v0)*row.age_ms;
+        const float slowdown=std::clamp((expected-std::abs(last_step)-1.5f)/std::max(3.f,expected-1.5f),0.f,1.f);
+        // Require agreement over the three preceding intervals. A noisy
+        // single jump followed by a quiet frame is not an abrupt stop.
+        float stable_speed=count_>=4?std::abs(v0):0.f;
+        for(int j=count_-1;j>=count_-3 && stable_speed>0;--j){
+          const float prior_dt=ms(samples_[j].t,samples_[j-1].t);
+          const float prior_step=samples_[j].world[a]-samples_[j-1].world[a];
+          stable_speed=prior_dt>0 && prior_step*v0>0 ?
+            std::min(stable_speed,std::abs(prior_step)/prior_dt):0.f;
+        }
+        const float evidence=std::clamp((stable_speed-.65f)/.30f,0.f,1.f)*
+                             std::clamp((expected-3.f)/3.f,0.f,1.f);
+        row.brake[a]=turn?0.f:slowdown*evidence*(.45f+.45f*row.near_factor);
         const float reliability=steady*(1.f-surprise);
         row.confidence[a]=turn?0.f:consistency*signal*(1.f-row.key_cut[a]);
         const float horizon=std::min(delay,48.f)*(.45f+.55f*steady)+std::min(row.age_ms,10.f);
@@ -117,7 +134,20 @@ std::optional<Detection> SyncTrack::update(const std::vector<Detection>& points,
         // but coherent path. A steady 500 px/s track needs ~29 px at 58 ms.
         const float risk=std::max(surprise,std::clamp((std::abs(velocity_[a])*horizon-26.f)/14.f,0.f,1.f));
         const float scale=1.f-(.35f+.25f*row.near_factor)*(1.f-reliability)*risk;
-        row.lead[a]=std::clamp(velocity_[a]*horizon,-40.f,40.f)*scale*(1.f-row.key_cut[a]);
+        // A fast close pass can look linear over 24 ms. Give a large lead
+        // full weight only if the same direction held over a longer window.
+        float support=1.f;
+        if(row.near_factor>0 && std::abs(velocity_[a]*horizon)>16.f){
+          int older=first;
+          while(older>0 && ms(ready,samples_[older].t)<48.f)--older;
+          const float duration=ms(ready,samples_[older].t);
+          const float trend=(world[a]-samples_[older].world[a])/duration;
+          const float agreement=std::clamp(trend/velocity_[a],0.f,1.f);
+          support=agreement*std::clamp((duration-24.f)/20.f,0.f,1.f);
+        }
+        const float large=std::clamp((std::abs(velocity_[a]*horizon)-16.f)/16.f,0.f,1.f);
+        const float visual=std::min(scale,1.f-row.brake[a])*(1.f-.35f*row.near_factor*large*(1.f-support));
+        row.lead[a]=std::clamp(velocity_[a]*horizon,-40.f,40.f)*visual*(1.f-row.key_cut[a]);
       }
     }
   }

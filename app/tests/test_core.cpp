@@ -21,6 +21,11 @@ int main(){
   {
     using namespace mrzh;
     using namespace std::chrono;
+    Frame previous_crop,current_crop;
+    previous_crop.bgra.resize(6400);current_crop=previous_crop;
+    assert(current_crop.same_crop(previous_crop));
+    current_crop.bgra.back()=1;
+    assert(!current_crop.same_crop(previous_crop));
     SyncTrack track;
     auto point=[](float x,int gap=200){return Detection{x,0,x,0,1,1,BadgeCenters{0,0,gap,0}};};
     SyncFrame z;
@@ -48,21 +53,35 @@ int main(){
       if(!i)assert(automatic.limit(z.budget(t,{}),{30,0})[0]==0);
     }
     assert(z.command[0]==0 && z.pending()[0]==0);
+    // The same unkeyed relative stop should retract more lead at close range.
+    float stopped[2]{};
+    for(int close_target=0;close_target<2;++close_target){
+      track.reset();
+      for(int i=0;i<12;++i)assert(step(i*8,{point(i*8.f,close_target?445:200)}));
+      assert(z.lead[0]==40.f);
+      assert(step(96,{point(88,close_target?445:200)}));
+      stopped[close_target]=z.lead[0];
+      assert(z.state==SyncFrame::continued && z.command[0]>=88);
+      assert(step(104,{point(88,close_target?445:200)}));
+      assert(z.lead[0]==0.f && z.command[0]==88);
+    }
+    assert(stopped[1]<2 && stopped[1]<stopped[0]);
+    std::cout<<"relative stop, far/near lead="<<stopped[0]<<'/'<<stopped[1]<<" px\n";
     MotionHints hints;
     using K=MotionKeys;
     assert(hints.sample(K::jump,now).hint==SentMotion::XY({0,1}));
     assert(hints.sample(K::jump,now+milliseconds(120)).hint==SentMotion::XY{});
     assert(hints.sample(K::dash,now+milliseconds(128)).hint==SentMotion::XY({1,1}));
     assert(hints.sample(K::dash,now+milliseconds(240)).pressed==0);
-    assert(hints.sample(K::left,now+milliseconds(248)).hint==SentMotion::XY({1,0}));
-    assert(hints.sample(K::right,now+milliseconds(256)).hint==SentMotion::XY({1,0}));
+    const auto retired=hints.sample(3u,now+milliseconds(248));
+    assert(!retired.held && !retired.pressed && retired.hint==SentMotion::XY{});
     // Real drift stays constant despite alternating key states and pointer-only grabs.
     SyncTrack reference,with_keys;
     hints={};
     int events=0;
     for(int i=0;i<1000;++i){
       const auto t=now+milliseconds(8*i);
-      const unsigned held=((i/5)%2?K::right:K::left)|(i%7==0?K::jump:0)|(i%11==0?K::dash:0);
+      const unsigned held=(i%7==0?K::jump:0)|(i%11==0?K::dash:0);
       SyncFrame plain,active;
       active.keys=hints.sample(held,t);
       events+=active.keys.pressed!=0;
@@ -76,7 +95,7 @@ int main(){
       assert(repeat.state==SyncFrame::repeated);
     }
     std::cout<<"1000 fresh + 1000 repeats, key edge frames="<<events<<", lock interruptions=0, command differences=0\n";
-    for(auto key:{K::left,K::jump,K::dash}){
+    for(auto key:{K::jump,K::dash}){
       SyncTrack clean,assisted;
       for(int i=0;i<12;++i){
         const auto t=now+milliseconds(8*i);
@@ -87,7 +106,7 @@ int main(){
         assert(assisted.update({d},{},1,true,112,t,50,b));
         assert(a.velocity==b.velocity && a.state==b.state);
         for(int axis=0;axis<2;++axis){
-          const bool affected=key==K::dash || key==(axis?K::jump:K::left);
+          const bool affected=key==K::dash || axis==1;
           if(i==7 && affected)assert(b.lead[axis]<a.lead[axis] && b.lead[axis]>=.699f*a.lead[axis]);
           if(!affected || i==11)assert(a.lead[axis]==b.lead[axis]);
         }
@@ -351,6 +370,11 @@ int main(){
   mrzh::KalmanTracker tracker(18,12); tracker.update(100,100,0.016F); auto point=tracker.update(102,101,0.016F); assert(std::isfinite(point[0])&&std::isfinite(point[1]));
   {
     static std::atomic_int samples{0};
+    static bool confirm=false;
+    mrzh::Hotkey probe_key(VK_F8,[](int vk){return vk==VK_F8 && confirm;});
+    (void)probe_key.refresh(false);confirm=true;
+    assert(probe_key.refresh(false).presses==1 && !probe_key.enabled());
+    assert(!probe_key.refresh().presses && !probe_key.enabled());
     mrzh::Hotkey keyboard(VK_F8,[](int vk){return vk==VK_F8&&samples.fetch_add(1)==1;});
     keyboard.start_sampling();
     for(int n=0;n<500&&samples.load()<3;++n)std::this_thread::sleep_for(std::chrono::milliseconds(2));

@@ -62,7 +62,7 @@ PreviewWindow::PreviewWindow(int width,int height,int window_x,int window_y,cons
     y+=40;
     calibrate_=CreateWindowW(L"BUTTON",L"手动标定",WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON,panel_x,y,145,34,window_,reinterpret_cast<HMENU>(static_cast<INT_PTR>(kCalibrate)),GetModuleHandleW(nullptr),nullptr);
     auto_calibrate_=CreateWindowW(L"BUTTON",L"程序标定",WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON,panel_x+160,y,145,34,window_,reinterpret_cast<HMENU>(static_cast<INT_PTR>(kAutoCalibrate)),GetModuleHandleW(nullptr),nullptr);
-    calibration_label_=CreateWindowW(L"STATIC",L"手动：朝静物移鼠标；程序：开启辅瞄\n站定并松开鼠标，跟随移动目标",WS_CHILD|WS_VISIBLE,panel_x,y+36,325,48,window_,nullptr,GetModuleHandleW(nullptr),nullptr);
+    calibration_label_=CreateWindowW(L"STATIC",L"程序标定：关辅瞄，站定对准静物\n回游戏按开关键，镜头自动小幅移动",WS_CHILD|WS_VISIBLE,panel_x,y+36,325,48,window_,nullptr,GetModuleHandleW(nullptr),nullptr);
     RAWINPUTDEVICE device{1,2,RIDEV_INPUTSINK,window_};
     raw_available_=RegisterRawInputDevices(&device,1,sizeof(device))!=FALSE;
     if(!raw_available_)calibration_status(L"未接入物理鼠标，仅估计程序输出",false);

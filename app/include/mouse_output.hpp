@@ -94,6 +94,7 @@ class MouseOutput {
   std::uint64_t sent_count_{};
   std::uint64_t failed_count_{};
   std::uint64_t dropped_count_{};
+  SentMotion::Time last_success_{};
   long long sent_x_{};
   long long sent_y_{};
   unsigned int last_send_count_{};
