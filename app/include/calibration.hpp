@@ -12,6 +12,7 @@ class Calibration {
   Config& config;
   Time start{};
   bool active{},program{},confirmed{};
+  int samples{};
   Probe probe;
   void load(const std::string& key,SentMotion::Response& r){
     const auto get=[&](const char* suffix,float fallback,float low,float high){
@@ -27,6 +28,7 @@ class Calibration {
   bool running() const{return active;}
   bool automatic() const{return active&&program;}
   bool measuring() const{return automatic()&&confirmed;}
+  int sample_count() const{return samples;}
   void confirm(PreviewWindow& panel){
     confirmed=true;
     panel.calibration_status(L"程序标定中，请保持静止\n再按开关键或 F12 停止",true);
@@ -48,8 +50,10 @@ class Calibration {
     if(folder.empty()){panel.calibration_status(L"无法创建标定记录",false);return;}
     if(!panel.raw_available()){panel.calibration_status(L"物理鼠标未接入，无法区分两路输入",false);return;}
     if(automatic&&!panel.output_armed()){panel.calibration_status(L"程序标定需要开启前台输入授权",false);return;}
-    pair.calibration_start(folder);start={};active=true;program=automatic;confirmed=false;remaining=0;
-    panel.calibration_status(program?L"站定对准静物，回游戏按开关键\n镜头自动小幅移动 12 秒，再按停止":L"请切回游戏，朝静物左右、上下\n来回移动鼠标，共 15 秒",true);
+    pair.calibration_start(folder);start={};active=true;program=automatic;confirmed=false;remaining=0;samples=0;
+    const auto duration=std::to_wstring(calibration_seconds)+L" 秒";
+    panel.calibration_status(program?L"站定对准静物，回游戏按开关键\n镜头自动小幅移动 "+duration+L"，再按停止"
+                                    :L"请切回游戏，朝静物左右、上下\n交替来回移动鼠标，共 "+duration,true);
   }
   bool process(PairDetector& pair,PreviewWindow& panel,const Frame& frame,Time ready,Time read,
                const SyncFrame& row,const std::function<void()>& persist){
@@ -58,9 +62,9 @@ class Calibration {
     const auto ms=[](Time t){return std::chrono::duration<double,std::milli>(t.time_since_epoch()).count();};
     const double elapsed=ms(ready)-ms(start);
     pair.calibration_sample(frame,ms(ready),ms(read),row);
-    const int seconds=program?Probe::duration_ms/1000:15;
-    if(elapsed<seconds*1000){
-      const int left=seconds-int(elapsed/1000);
+    ++samples;
+    if(elapsed<calibration_seconds*1000){
+      const int left=calibration_seconds-int(elapsed/1000);
       if(left!=remaining){
         remaining=left;
         const std::wstring tip=program?L"自动标定中，请保持静止":L"朝静物左右、上下移动鼠标";
@@ -93,7 +97,8 @@ class Calibration {
       try{persist();}catch(...){std::swap(next,config);throw;}
       camera=candidate;
     }
-    panel.calibration_status(changed.empty()?L"有效移动不足，已保留原值":L"已保存："+changed+L"\n其余参数保留原值",false);
+    const std::wstring result=changed.empty()?L"有效移动不足，已保留原值":L"已保存："+changed;
+    panel.calibration_status(result+L"\n共采集 "+std::to_wstring(samples)+L" 帧",false);
     active=false;return true;
   }
  private:

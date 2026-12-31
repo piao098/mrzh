@@ -2,12 +2,14 @@
 #include "feedback.hpp"
 
 namespace mrzh {
+inline constexpr int calibration_seconds=30;
+
 // Relative to the confirmed send totals at user start. Missed slots are
 // skipped, not queued. At most one small step and one axis per fresh tick.
 class Probe {
  public:
   using Totals=std::array<long long,2>;
-  static constexpr int duration_ms=12000;
+  static constexpr int duration_ms=calibration_seconds*1000;
   void start(Totals totals){origin_=totals;slot_=-1;}
   SentMotion::Counts step(int elapsed,Totals sent,bool pending){
     if(elapsed<600 || elapsed>=duration_ms-200 || pending)return {};

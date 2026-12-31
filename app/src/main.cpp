@@ -376,7 +376,8 @@ int main(int argc,char** argv){
    if(calibration.running() && active_game && desktop_update){
     try{
       if(calibration.process(*pair,*preview,frame,row.ready,input_read,row.sync,persist)){
-        mouse_output.reset();sync.reset();controller.reset();tracker.reset();runtime_log("calibration ended "+calibration.settings());
+        mouse_output.reset();sync.reset();controller.reset();tracker.reset();
+        runtime_log("calibration ended "+calibration.settings()+" samples="+std::to_string(calibration.sample_count()));
       }
     }catch(const std::exception& e){calibration_error(e);}
    }
