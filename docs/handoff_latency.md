@@ -1,5 +1,9 @@
 # 端到端延迟优化接手文档
 
+## 2026-12-31：扩展躯干范围
+
+桌面“大范围 MRZH”→ `mrzh-wide\MRZH.exe`。启动日志 `pair capture=1280x1280 focus=640x768`，沿用 fine 控制、Y=1.00，开机辅瞄关闭。旧的桌面 MRZH 快捷方式仍指向原工作树。只开一个实例；回退用 `mrzh-fine\MRZH.exe`。重点观察边缘目标误选率、持续跟踪和实战耗时，区分有效区高度和 Y 力度。
+
 ## 2026-12-31：近点纠偏实验
 
 `mrzh-fine\MRZH.exe` 默认“近点纠偏＋同向限额”（`fine`，日志 path=7，Y=1.00）。回退用 `mrzh-feedback\MRZH.exe`，或切回“延迟补偿＋同向限额”并恢复 Y=0.74。分开运行，勿同时开启。用新 `runs/trace` 复查持续跟踪 300 ms 以上且 accumulated>0 的样本：Y 绝对误差、中心半径 20 px 内占比、过中心和含停顿换向。此前只有日志回放及无输入测试，见 `docs/testing.md`。

@@ -140,7 +140,8 @@ def _best_blue(frame: np.ndarray, red: Badge, *, min_gap_ratio: float = 2.53,
 
 def detect_pairs(frame: np.ndarray, red_threshold: float = .79,
                  blue_threshold: float = .64, *, screen_height: int | None = None,
-                 focus_size: int | None = None, stats: dict | None = None) -> list[BadgePair]:
+                 focus_size: int | None = None, stats: dict | None = None,
+                 focus_height: int | None = None) -> list[BadgePair]:
     """Return BGR frame-local pairs. Pass the original display height for crops."""
     if screen_height is None:
         screen_height = frame.shape[0]
@@ -150,10 +151,12 @@ def detect_pairs(frame: np.ndarray, red_threshold: float = .79,
     left, top, right, bottom = 0, 0, width, height
     red_area = frame
     if focus_size is not None:
-        if focus_size <= 0:
-            raise ValueError("中心区域边长必须为正")
-        left, top = max(0, (width-focus_size)//2), max(0, (height-focus_size)//2)
-        right, bottom = min(width,left+focus_size), min(height,top+focus_size)
+        if focus_height is None:
+            focus_height = focus_size
+        if min(focus_size, focus_height) <= 0:
+            raise ValueError("中心区域宽高必须为正")
+        left, top = max(0, (width-focus_size)//2), max(0, (height-focus_height)//2)
+        right, bottom = min(width,left+focus_size), min(height,top+focus_height)
         # A valid red face is always left of and above the projected torso.
         # Keep its verification patch, including the optional health strip.
         pad = 2*round(64*screen_height/1440)
@@ -207,12 +210,13 @@ def detect_pairs(frame: np.ndarray, red_threshold: float = .79,
     return sorted(accepted, key=lambda item: (item.bar_y, item.torso_x))
 
 
-def live_trace(buffer, width, height, screen_height, red_threshold, blue_threshold, focus_size=None):
+def live_trace(buffer, width, height, screen_height, red_threshold, blue_threshold,
+               focus_size=None, focus_height=None):
     """Synchronous native bridge. Never retain the DXGI buffer past this call."""
     pixels = np.frombuffer(buffer, dtype=np.uint8).reshape(height, width, 4)
     stats = {}
     hits = detect_pairs(pixels, red_threshold, blue_threshold, screen_height=screen_height,
-                        focus_size=focus_size, stats=stats)
+                        focus_size=focus_size, focus_height=focus_height, stats=stats)
     points = [(pair.torso_x, y, min(pair.red.score, pair.blue_score),
              pair.red.x, pair.red.y, pair.blue_x, pair.blue_y,
              pair.red.score, pair.blue_score, pair.red.diameter, pair.blue_diameter)

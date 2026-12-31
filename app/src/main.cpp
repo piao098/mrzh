@@ -96,12 +96,15 @@ int main(int argc,char** argv){
             <<" p95_ms="<<(ages.empty()?0:percentile(.95))<<'\n';return 0;
   }
   const int requested_focus=config.get_int("pair","focus",0);
-  const auto focus_size=[&]{
+  const int requested_height=config.get_int("pair","focus_height",0);
+  const auto focus_size=[&]() -> mrzh::PairFocus {
+    if(!paired)return {};
     const int size=std::min(capture.capture_width(),capture.capture_height());
-    return !paired?0:requested_focus>0?std::min(size,requested_focus):
+    const int side=requested_focus>0?std::min(size,requested_focus):
       std::max(1,size-2*mrzh::pair_margin.pixels(mrzh::pair_margin.x,capture.desktop_height()));
+    return {side,requested_height>0?std::min(capture.capture_height(),requested_height):side};
   };
-  int pair_focus=focus_size();
+  auto pair_focus=focus_size();
   if(test_latest_pipeline){
    mrzh::LatestCapture latest(capture,config.get_int("capture","timeout_ms",100));
    std::unique_ptr<mrzh::PairDetector> pair_test;std::unique_ptr<mrzh::OrtDetector> person_test;
@@ -127,7 +130,8 @@ int main(int argc,char** argv){
             <<" present_to_decision_mean_ms="<<(ages.empty()?0:age_sum/ages.size())<<" p95_ms="<<p95(ages)
             <<" infer_mean_ms="<<(inference.empty()?0:infer_sum/inference.size())<<" infer_p95_ms="<<p95(inference)<<'\n';return 0;
   }
-  if(paired)runtime_log("pair capture="+std::to_string(width)+" focus="+std::to_string(pair_focus));
+  if(paired)runtime_log("pair capture="+std::to_string(capture.capture_width())+"x"+std::to_string(capture.capture_height())+
+                       " focus="+std::to_string(pair_focus.width)+"x"+std::to_string(pair_focus.height));
   if(test_capture_recovery){std::string recovery_error;if(!capture.recover(recovery_error))throw std::runtime_error("capture recovery self-test failed: "+recovery_error);}
   mrzh::PanelSettings active=load_panel(config);
   std::unique_ptr<mrzh::OrtDetector> person;
@@ -280,7 +284,7 @@ int main(int argc,char** argv){
    row.acquire_ms=frame.acquire_ms;row.copy_submit_ms=frame.copy_submit_ms;
    row.map_wait_ms=frame.map_wait_ms;row.row_copy_ms=frame.row_copy_ms;
    row.left=capture.capture_left();row.top=capture.capture_top();
-   row.width=frame.width;row.height=frame.height;row.focus=pair_focus;
+   row.width=frame.width;row.height=frame.height;row.focus=pair_focus.width;row.focus_height=pair_focus.height;
    row.detections=static_cast<int>(detections.size());row.target=target;
    row.control_x=control_x;row.control_y=control_y;row.settings=active;
    trace.record(row);

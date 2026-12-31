@@ -32,7 +32,7 @@ Trace::Trace(const std::filesystem::path& root){
            "left,top,width,height,focus,red_candidates,blue_searches,blue_matches,outside_focus,detections,"
            "class_id,score,x,y,error_x,error_y,red_x,red_y,red_score,red_d,blue_x,blue_y,blue_score,blue_d,"
            "aim,armed,control_x,control_y,reason,threshold1,threshold2,path,sensitivity,ema,smoothing,boost,"
-           "floor,y_scale,cap,jitter,lock_radius,single_lock,preferred_class,unseen_x,unseen_y,residual_x,residual_y\n"<<std::fixed<<std::setprecision(4);
+           "floor,y_scale,cap,jitter,lock_radius,single_lock,preferred_class,unseen_x,unseen_y,residual_x,residual_y,focus_height\n"<<std::fixed<<std::setprecision(4);
   moves_<<"frame,sequence,local_time,requested_ms,send_ms,completed_ms,elapsed_ms,requested_x,requested_y,"
           "sent_x,sent_y,status,send_count,error\n"<<std::fixed<<std::setprecision(4);
   pending_.reserve(capacity);
@@ -103,7 +103,7 @@ void Trace::write(const FrameTrace& f){
   if(f.target)frames_<<SentMotion::residual(f.target->center_x()-f.width*.5f,f.unseen[0])<<','
                      <<SentMotion::residual(f.target->center_y()-f.height*.5f,f.unseen[1]);
   else frames_<<',';
-  frames_<<'\n';
+  frames_<<','<<f.focus_height<<'\n';
 }
 
 void Trace::write(const MouseOutputEvent& e){

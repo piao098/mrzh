@@ -132,6 +132,18 @@ def verify_margin(proc):
     print("pair capture passed: 1000px crop recovers near-edge pair; legacy 640 misses; focus bounds enforced")
 
 
+def verify_wide(proc):
+    # Place the two badges outside the torso bounds at the upper corners.
+    for x,y,inside in [(320,256,True),(958,1022,True),(318,640,False),
+                       (960,640,False),(640,254,False),(640,1024,False)]:
+        image = np.full((1280,1280,4),60,np.uint8)
+        image[y-46-100:y-46+100,x-160:x+160] = badges(320,320)[220:420,160:480]
+        points = live_points(image,1280,1280,1440,.79,.64)
+        assert [p[:2] for p in points] == [(x,y)], (x,y,points)
+        assert replay(proc,image)[0] == int(inside), (x,y,inside)
+    print("wide capture passed: 640x768 torso corners and all four limits")
+
+
 def video(proc, path, output, context=False):
     cap = cv2.VideoCapture(path)
     assert cap.isOpened() and int(cap.get(4)) == 1440 and int(cap.get(3)) == 2560
@@ -170,6 +182,10 @@ def video(proc, path, output, context=False):
 
 if __name__ == "__main__":
     verify_pixels(sys.argv[1])
+    with subprocess.Popen([sys.argv[1],"--wide"],stdin=subprocess.PIPE,stdout=subprocess.PIPE,cwd=root) as process:
+        verify_wide(process)
+        process.stdin.close()
+        assert process.wait(timeout=15) == 0
     for context in (False,True):
         command=[sys.argv[1]] + (["--context"] if context else [])
         with subprocess.Popen(command,stdin=subprocess.PIPE,stdout=subprocess.PIPE,cwd=root) as process:

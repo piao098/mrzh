@@ -1,4 +1,4 @@
-// Test only: compare the centered 640px legacy crop with the 1000px bounded crop.
+// Simulated output for legacy, automatic square and extended portrait regions.
 #include "pair_detector.hpp"
 #include <algorithm>
 #include <cstdio>
@@ -13,9 +13,11 @@ int main(int argc, char** argv) try {
   mrzh::TargetLock lock;
   mrzh::AimmyPointerMotion motion(mrzh::AimmyPath::axis_exponential, .8F, true, .4F, 9.9F);
   const bool context=argc>1 && std::string_view(argv[1])=="--context";
-  const int focus=context?std::max(1,mrzh::pair_capture_size-
+  const bool wide=argc>1 && std::string_view(argv[1])=="--wide";
+  const int side=context?std::max(1,mrzh::pair_capture_size-
       2*mrzh::pair_margin.pixels(mrzh::pair_margin.x,1440)):640;
-  const int capture_size=context?mrzh::pair_capture_size:640;
+  const mrzh::PairFocus focus{side,wide?768:side};
+  const int capture_size=wide?1280:context?mrzh::pair_capture_size:640;
   mrzh::Frame frame{capture_size,capture_size,{}};
   frame.bgra.resize(frame.width*frame.height*4);
   while (true) {

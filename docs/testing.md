@@ -1,5 +1,11 @@
 # Testing
 
+## 扩展躯干范围 — 2026-12-31
+
+`scripts/test_all.ps1` 通过，包含 640×768 躯干边界、旧方框回归、模拟输出、采集恢复。实际启动脚本 `scripts/run_cpp.ps1 --headless --frames 2` 读取 1280×1280、640×768、fine；辅助与输入关闭。仅验证无界面运行。
+
+录像 `lifeafter 2026.12.31 - 13.10.29.01.mp4`：运行 `scripts/bench_pair.py build/pair_replay.exe <录像> runs/wide.csv --segments --batch 16 --wide`，旧版去掉 `--wide` 并另存。七段共 840 帧；旧版 138 帧检出，新版 157 帧检出。换算到全屏后原 138 帧坐标全部一致。新增 19 帧中 16 帧的 Y 在 640×640 之外，未做人工真值复核。原版/新版检测平均 1.813/3.605 ms，P95 3.266/5.819 ms；新版检出帧平均 3.852 ms。均为离线检测，不含桌面采集、游戏响应和实际控制。
+
 ## 近点纠偏 — 2026-12-31
 
 在 `mrzh-fine` 构建后运行 `.\.venv\Scripts\python.exe scripts\budget.py ..\mrzh-feedback\runs\trace\2026-12-31-22-13-09.382647_24864 --fine --out runs\fine\final`。报告 `runs/fine/final/budget.json`，逐帧在同目录。取 9142–45159 帧（至 22:18:34），5,056 帧控制观测，包含零输出。原控制器固定回放与日志逐帧相同，成功发送 4,380 次。旧版 Y 偏差 5–10 px 的 439 帧里，308 帧控制计算已为零，387 帧实际没有垂直输出。新方案在固定观测下为 349 帧无垂直输出。

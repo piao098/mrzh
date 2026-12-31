@@ -15,7 +15,7 @@ struct FrameTrace {
   double present_age_ms{}, inference_ms{}, dt_ms{};
   double acquire_ms{}, copy_submit_ms{}, map_wait_ms{}, row_copy_ms{};
   std::uint64_t capture_skipped{};
-  int left{},top{},width{},height{},focus{};
+  int left{},top{},width{},height{},focus{},focus_height{};
   unsigned timeouts{};
   PairStats stats;
   int detections{};

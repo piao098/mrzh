@@ -4,12 +4,13 @@
 #include "dxgi_capture.hpp"
 
 namespace mrzh {
-// The 1000px capture leaves this support margin around accepted torso points.
+// Minimum support margin around accepted torso points at 1440p.
 // At the measured close-range cap D=446 and icon diameter=161, the horizontal
 // requirement is D/2 + diameter/2 ~= 304 px. The fitted vertical requirement
 // is a 172px drop plus the 81px icon radius.
 inline constexpr int pair_capture_size=1000;
 inline constexpr CaptureMargin pair_margin{304,254};
+struct PairFocus { int width{}, height{}; };
 struct PairStats {
   int red_candidates{}, blue_searches{}, blue_matches{}, outside_focus{};
   double red_ms{}, blue_ms{};
@@ -22,7 +23,7 @@ class PairDetector {
   PairDetector(const PairDetector&) = delete;
   PairDetector& operator=(const PairDetector&) = delete;
   std::vector<Detection> infer(const Frame& frame, int screen_height,
-                               float red, float blue, double& elapsed_ms, int focus_size,
+                               float red, float blue, double& elapsed_ms, PairFocus focus,
                                PairStats* stats=nullptr);
  private:
   struct State;
