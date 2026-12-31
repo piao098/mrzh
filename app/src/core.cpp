@@ -149,7 +149,8 @@ std::array<int,2> AimmyPointerMotion::step(float target_x,float target_y,float o
       if(!acquiring)return cadence_;
       return cadence_+float(blend(std::abs(error)/120.))*(frames-cadence_);
     };
-    const double proximity=path_==AimmyPath::close_range ? SentMotion::proximity({x_error,y_error}) : 0.;
+    const double proximity=uses_close_range(path_) ? SentMotion::proximity({x_error,y_error}) : 0.;
+    const double near_gain=path_==AimmyPath::rapid ? 2.1 : 1.4;
     const auto response=[&](Turn& turn,float error,float residual,float credit,double extra){
       const double original=gain(residual,credit,extra)*turn.weight(error,dt);
       if(proximity==0 || std::abs(error)<=2.f)return original;
@@ -160,7 +161,7 @@ std::array<int,2> AimmyPointerMotion::step(float target_x,float target_y,float o
       const double recovery=blend(turn.elapsed/.048);
       // Reduce a reversal in proportion to the old motion still in flight.
       const double opposite=std::max(0.,-double(credit)/error);
-      const double faster=(1.+extra)*1.4*room*recovery/(1.+opposite);
+      const double faster=(1.+extra)*near_gain*room*recovery/(1.+opposite);
       return original+proximity*(faster-original);
     };
     const double gx=response(turn_x_,x_error,observed_x,unseen[0],1.3);

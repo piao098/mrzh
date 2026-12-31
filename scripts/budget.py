@@ -87,7 +87,7 @@ def main():
     if args.fine:
         profiles = [profiles[-1], ('y_only','6 .68 4 1',1.), ('fine','7 .68 4 1',1.)]
     if args.close:
-        profiles = [('fine','7 .68 4 1',1.), ('close_range','8 .68 4 1',1.)]
+        profiles = [('fine','7 .68 4 1',1.), ('close_range','8 .68 4 1',1.), ('rapid','9 .68 4 1',1.)]
     for name, params, scale in profiles:
         # Verify the reference against logged inputs before applying camera response.
         for closed in (False, True):

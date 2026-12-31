@@ -37,9 +37,9 @@ PreviewWindow::PreviewWindow(int width,int height,int window_x,int window_y,cons
   ema_enable_=CreateWindowW(L"BUTTON",L"启用 EMA 平滑（降低抖动）",WS_CHILD|WS_VISIBLE|BS_AUTOCHECKBOX,panel_x,y,305,28,window_,reinterpret_cast<HMENU>(static_cast<INT_PTR>(kEmaEnable)),GetModuleHandleW(nullptr),nullptr);SendMessageW(ema_enable_,BM_SETCHECK,initial.ema_enabled?BST_CHECKED:BST_UNCHECKED,0);y+=32;
   CreateWindowW(L"STATIC",L"Aimmy 移动路径",WS_CHILD|WS_VISIBLE,panel_x,y,130,22,window_,nullptr,GetModuleHandleW(nullptr),nullptr);
   path_combo_=CreateWindowW(WC_COMBOBOXW,L"",WS_CHILD|WS_VISIBLE|CBS_DROPDOWNLIST,panel_x+140,y-3,165,150,window_,reinterpret_cast<HMENU>(static_cast<INT_PTR>(kPathCombo)),GetModuleHandleW(nullptr),nullptr);
-  for(const wchar_t* label:{L"三次贝塞尔曲线",L"指数（原版）",L"线性",L"噪声曲线",L"分轴减速",L"分轴延迟补偿",L"延迟补偿＋同向限额",L"近点纠偏＋同向限额",L"近点增强＋远距限额"})
+  for(const wchar_t* label:{L"三次贝塞尔曲线",L"指数（原版）",L"线性",L"噪声曲线",L"分轴减速",L"分轴延迟补偿",L"延迟补偿＋同向限额",L"近点纠偏＋同向限额",L"近点增强＋远距限额",L"近点强追＋远距限额"})
     SendMessageW(path_combo_,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label));
-  SendMessageW(path_combo_,CB_SETCURSEL,std::clamp(initial.movement_path,0,static_cast<int>(AimmyPath::close_range)),0);y+=42;
+  SendMessageW(path_combo_,CB_SETCURSEL,std::clamp(initial.movement_path,0,static_cast<int>(AimmyPath::rapid)),0);y+=42;
   CreateWindowW(L"STATIC",paired_?L"红蓝骷髅配对":L"目标优先级",WS_CHILD|WS_VISIBLE,panel_x,y,130,22,window_,nullptr,GetModuleHandleW(nullptr),nullptr);
   class_combo_=CreateWindowW(WC_COMBOBOXW,L"",WS_CHILD|WS_VISIBLE|CBS_DROPDOWNLIST,panel_x+140,y-3,165,120,window_,reinterpret_cast<HMENU>(static_cast<INT_PTR>(kClassCombo)),GetModuleHandleW(nullptr),nullptr);
   SendMessageW(class_combo_,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(L"头部"));SendMessageW(class_combo_,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(L"身体"));SendMessageW(class_combo_,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(L"最近目标"));SendMessageW(class_combo_,CB_SETCURSEL,initial.preferred_class<0?2:initial.preferred_class,0);y+=42;

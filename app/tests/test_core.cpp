@@ -43,9 +43,12 @@ int main(){
     using namespace mrzh;
     AimmyPointerMotion old(AimmyPath::fine,.68f,true,1.f,4.f,2.f);
     AimmyPointerMotion fast(AimmyPath::close_range,.68f,true,1.f,4.f,2.f);
+    AimmyPointerMotion strong(AimmyPath::rapid,.68f,true,1.f,4.f,2.f);
     // A tiny Y error on a distant target must not change either axis.
     for(float x:{180.f,90.f,56.f,-80.f}){
-      assert(old.output(x,8,.008f,0,0,{12,3},.74f)==fast.output(x,8,.008f,0,0,{12,3},.74f));
+      const auto reference=old.output(x,8,.008f,0,0,{12,3},.74f);
+      assert(reference==fast.output(x,8,.008f,0,0,{12,3},.74f));
+      assert(reference==strong.output(x,8,.008f,0,0,{12,3},.74f));
     }
     SentMotion history;
     const auto now=SentMotion::Time{};
@@ -54,14 +57,17 @@ int main(){
     assert(history.limit({now,{0,8},false},{0,8})[1]==0);
     assert(history.limit({now,{0,8},true},{0,8})[1]==3);
     assert(history.limit({now,{80,8},true},{0,8})[1]==0);
-    old.reset();fast.reset();
-    const auto previous=old.output(0,8,.008f,0,0,pending,1);
-    const auto close=fast.output(0,8,.008f,0,0,pending,1);
+    old.reset();fast.reset();strong.reset();
+    const auto previous=old.output(0,8,.010f,0,0,pending,1);
+    const auto close=fast.output(0,8,.010f,0,0,pending,1);
     assert(close[1]>previous[1]);
+    const auto boosted=strong.output(0,8,.010f,0,0,pending,1);
+    assert(boosted[1]>close[1]);
     history.record(now,{0,3});
     assert(history.limit({now,{0,8},true},{0,8})[1]==0);
     for(int n=0;n<32;++n){
       assert(fast.output(0,n%2?8.f:-8.f,.008f,0,0,{},1)[1]==0);
+      assert(strong.output(0,n%2?8.f:-8.f,.008f,0,0,{},1)[1]==0);
     }
     std::cout<<"close range: far parity, bounded near correction and sign noise passed\n";
   }
