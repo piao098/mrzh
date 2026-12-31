@@ -1,5 +1,11 @@
 # Architecture
 
+## Frame and output trace
+
+Interactive mode runs DXGI capture on a producer thread and keeps a single replaceable latest-frame slot. Detection never waits behind a FIFO of old images; `capture_skipped` counts completed captures replaced before consumption, while DXGI `accumulated` counts desktop updates reported by the driver. The capture buffer, latest slot, and consumer frame exchange ownership under a short lock, so the consumer does not copy the full BGRA image a second time. Headless mode retains synchronous capture for straightforward automated runs. Current no-target desktop measurements show similar capture-to-decision averages for both paths; the producer thread's expected advantage is under heavier detection load, which still needs game trace validation. The mouse worker permits one in-flight and one replaceable pending move. Frame and request IDs join the decision to its terminal event, independent of completion order. Timestamps use a steady clock anchored once to local wall time. A dedicated writer swaps two preallocated 2048-record buffers, flushing every 250 ms or at 128 records. Overflow loses telemetry only; the session summary reports losses and I/O errors. The trace outlives the sender and drains after its last callback. No images enter the log.
+
+`[pair] focus=0` keeps the automatic margin below. Positive values set the accepted torso square in source pixels, bounded by capture dimensions. Red scoring now runs once at the recovery floor; descending score suppression means weak candidates cannot remove strict hits. Use the strict set if nonempty, otherwise the recovery set. Native `live_trace` returns stage counts and separate scores/diameters; `live_points` preserves the seven-field offline interface.
+
 ## Red skull detection
 
 `Skull.cmd` and the native pair detector share `python_test.skull.detect`. For even BGRA crops, `_pair_pixels.pyd` beside the executable uses SSSE3 to combine 2×2 area reduction, channel extraction, red contrast and mask generation. Odd diameters can use a second routine for half-pixel BGR sampling. Missing module, unsupported CPU/layout and BGR inputs use OpenCV. There is no need to install a global extension.
@@ -11,6 +17,12 @@ If the best score is within 0.00005 of the 0.52 gate, or an accepted winner has 
 Check the face and ring before further scoring. Downsample an in-bounds icon first and only sample its two-width strip if it passes. Keep joint sampling for upscaling or horizontally clipped icons. A clipped strip alone does not force joint sampling. A strip adds evidence but is never required. Suppress overlapping hits in descending score order.
 
 `PairDetector::infer` temporarily intersects the calling thread's allowed processors with the highest efficiency class on a single-group hybrid CPU. Restore the previous mask on return or exception, including cleanup in `infer_ms`. No change on uniform CPUs, multiple groups, empty intersections or query failure. The capture worker and other processes are unaffected.
+
+## Control feedback
+
+The `feedback` movement path keeps the high-rate detector but accounts for mouse moves that have been sent and are still inside the measured game response window. `MouseOutput` records only successful `SendInput` calls with their steady-clock send time. Before the next decision, `SentMotion` gives recent moves a bounded amount of credit: 40 ms at full effect, then a 20 ms linear fade, with 0.50 crop pixels per horizontal input unit and 0.65 per vertical unit. The current error is reduced by that credit, clamped so the estimate can stop a move but can never create a reversal. Pending, replaced, rejected and reset moves receive no credit.
+
+This is a delay compensator, not a prediction of an unseen target. The Kalman estimate remains available to the preview, but is not fed into the control command until it has been validated against a held-out live trace. The default curve is also gentler (`aimmy_sensitivity=0.55`, `ema_smoothing=0.70`, `exponential_edge_boost=2.4`) to reduce large-error bursts while preserving small-error correction. The constants are deliberately local and easy to roll back to `axis_exponential`.
 
 `python_test.learn` prepares deduplicated, hash-bound review batches, checks image and manifest hashes and exports only explicitly reviewed decisions. It fine-tunes the local nano checkpoint in an independent directory. Single class `0=skull` includes all red skull icons; negatives require an explicit empty review. The export uses static normalized RGB `[1,3,S,S]`, ONNX opset 17, output `[1,5,N]` (cx,cy,w,h,skull). The existing two-class ONNX adapter and native runtime are separate. See `usage_zh.md` for launch and training commands.
 
@@ -54,7 +66,7 @@ Centered DXGI crop
   -> optional guarded relative `SendInput` while the game is foreground
 ```
 
-Non-maximum suppression removes overlapping duplicate boxes. `TargetLock` keeps the same-class detection nearest the previous target within a configurable radius and tolerates three missing frames before reacquisition. The Kalman filter remains available for display prediction, while control closes the loop on the current measured target position to avoid prediction lag during a fast turn.
+Non-maximum suppression removes overlapping duplicate boxes. On acquisition or reacquisition, `TargetLock` chooses the preferred-class point nearest the capture-window center in 2D screen distance; pair mode defaults to body-class estimated torso points. While locked, it follows the same-class point nearest the previous position within the configured radius and tolerates three missing frames before reacquisition. This is screen-space proximity, not estimated 3D distance to the player. The Kalman filter remains available for display prediction, while control closes the loop on the current measured target position to avoid prediction lag during a fast turn.
 
 Historical response-time controller (superseded by the motion paths described above): for frame interval `dt` and arrival time `T`, the previous design used `f = 1 - exp(-5.3 * dt / T)` and requested `error * f` pixels. The active paired profile uses `axis_exponential`.
 
@@ -74,7 +86,7 @@ Python is the reference implementation for image, video, and desktop experiments
 
 The native application uses DXGI Desktop Duplication, preprocesses without OpenCV, runs ONNX Runtime CUDA when available, falls back to CPU, and provides a Win32 preview. It is independent of Python and OBS.
 
-The preview and control panel share one native window. Confidence, NMS overlap threshold, target preference, lock radius, Kalman noise, Aimmy path, sensitivity, jitter, and EMA values are read every frame and take effect immediately. Changed panel values and the hotkey are saved after a normal close and restored on the next launch; an explicit save button remains available. Aim state and real-output authorization are deliberately excluded. Model path, CUDA provider, display selection, and capture dimensions remain startup settings because changing those requires rebuilding capture or inference resources.
+The preview and control panel share one native window. Preview refresh stores a read-only reference to the main-loop frame instead of copying its full BGRA buffer. This is safe because painting is dispatched by the same thread, and the loop pumps window messages before the next capture overwrites that buffer. Confidence, NMS overlap threshold, target preference, lock radius, Kalman noise, Aimmy path, sensitivity, jitter, and EMA values are read every frame and take effect immediately. Changed panel values and the hotkey are saved after a normal close and restored on the next launch; an explicit save button remains available. Aim state and real-output authorization are deliberately excluded. Model path, CUDA provider, display selection, and capture dimensions remain startup settings because changing those requires rebuilding capture or inference resources.
 
 An optional topmost overlay aligns with the centered capture rectangle and draws detection boxes, the selected target, the filtered point, inference time, and controller values over the game. It is a separate transparent, click-through Win32 window and does not inject into or modify the game. The overlay is enabled only when Windows accepts `WDA_EXCLUDEFROMCAPTURE`, preventing the annotations from feeding back into the detector. Borderless fullscreen and windowed modes are supported; exclusive fullscreen may cover ordinary desktop overlays.
 

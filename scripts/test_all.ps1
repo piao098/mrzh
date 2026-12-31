@@ -25,6 +25,10 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Native badge replay failed' }
     & (Join-Path $root 'build\mrzh_overlay_tests.exe')
     if ($LASTEXITCODE -ne 0) { throw 'C++ overlay tests failed' }
+    & (Join-Path $root 'build\mrzh_live.exe') --config (Join-Path $root 'configs\default.ini') --frames 120 --headless --test-latest-capture
+    if ($LASTEXITCODE -ne 0) { throw 'Latest-only DXGI capture check failed' }
+    & (Join-Path $root 'build\mrzh_live.exe') --config (Join-Path $root 'configs\default.ini') --frames 120 --headless --test-latest-pipeline
+    if ($LASTEXITCODE -ne 0) { throw 'Latest-only DXGI detector pipeline check failed' }
     # Test the build above, even if an interactive build_diag session is running.
     & (Join-Path $root 'build\mrzh_live.exe') --config (Join-Path $root 'configs\default.ini') --frames 2 --headless
     if ($LASTEXITCODE -ne 0) { throw 'C++ live smoke test failed' }

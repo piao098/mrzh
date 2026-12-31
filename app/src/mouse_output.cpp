@@ -29,35 +29,66 @@ MouseOutput::TargetResolver window_resolver(std::wstring executable_name,std::ws
 MouseOutput::ForegroundChecker foreground_checker(){return [](std::uintptr_t handle){const HWND foreground=GetForegroundWindow();return foreground&&GetAncestor(foreground,GA_ROOT)==reinterpret_cast<HWND>(handle);};}
 MouseOutput::InputSender system_sender(){return [](int x,int y){INPUT input{};input.type=INPUT_MOUSE;input.mi.dx=x;input.mi.dy=y;input.mi.dwFlags=MOUSEEVENTF_MOVE;SetLastError(ERROR_SUCCESS);return static_cast<unsigned int>(SendInput(1,&input,sizeof(input)));};}
 }
-MouseOutput::MouseOutput(std::wstring executable_name,std::wstring window_class):MouseOutput(window_resolver(std::move(executable_name),std::move(window_class)),foreground_checker(),system_sender()){}
-MouseOutput::MouseOutput(TargetResolver resolver,ForegroundChecker foreground_checker,InputSender input_sender):resolve_target_(std::move(resolver)),is_foreground_(std::move(foreground_checker)),send_input_(std::move(input_sender)){worker_=std::jthread([this](std::stop_token stop){run(stop);});}
-MouseOutput::~MouseOutput(){worker_.request_stop();work_ready_.notify_all();}
+MouseOutput::MouseOutput(std::wstring executable_name,std::wstring window_class,EventSink sink):MouseOutput(window_resolver(std::move(executable_name),std::move(window_class)),foreground_checker(),system_sender(),std::move(sink)){}
+MouseOutput::MouseOutput(TargetResolver resolver,ForegroundChecker foreground_checker,InputSender input_sender,EventSink sink):sink_(std::move(sink)),resolve_target_(std::move(resolver)),is_foreground_(std::move(foreground_checker)),send_input_(std::move(input_sender)){worker_=std::jthread([this](std::stop_token stop){run(stop);});}
+MouseOutput::~MouseOutput(){
+  {std::scoped_lock lock(mutex_);worker_.request_stop();}
+  work_ready_.notify_all();
+}
+void MouseOutput::discard_pending(MouseEventStatus reason){
+  if(!pending_)return;
+  ++dropped_count_;
+  if(sink_)sink_({pending_->sequence,pending_->frame_id,pending_->delta,{},reason,0,0,0,
+                  pending_->requested_at,std::chrono::steady_clock::now()});
+  pending_.reset();
+}
 void MouseOutput::configure(float scale,float max_step){scale_=std::clamp(scale,0.0F,2.0F);max_step_=std::clamp(max_step,1.0F,600.0F);}
-MouseMoveResult MouseOutput::move(float x,float y){
+MouseMoveResult MouseOutput::move(float x,float y,std::uint64_t frame_id,std::uint64_t* sequence){
+  if(sequence)*sequence=0;
   const auto delta=motion_.step(x,y,scale_,max_step_);if(delta[0]==0&&delta[1]==0)return MouseMoveResult::idle;
   {
-    std::scoped_lock lock(mutex_);last_requested_=delta;if(pending_)++dropped_count_;pending_=delta;++queued_count_;
+    std::scoped_lock lock(mutex_);last_requested_=delta;
+    discard_pending(MouseEventStatus::replaced);
+    pending_=PendingMove{delta,++next_sequence_,frame_id,std::chrono::steady_clock::now()};
+    if(sequence)*sequence=pending_->sequence;
+    ++queued_count_;
   }
   work_ready_.notify_one();return MouseMoveResult::queued;
 }
-void MouseOutput::reset(){motion_.reset();std::unique_lock lock(mutex_);if(pending_){pending_.reset();++dropped_count_;}last_requested_={};send_finished_.wait(lock,[this]{return !in_flight_;});last_sent_={};}
+void MouseOutput::reset(){
+  motion_.reset();std::unique_lock lock(mutex_);
+  discard_pending(MouseEventStatus::reset_dropped);last_requested_={};
+  send_finished_.wait(lock,[this]{return !in_flight_;});last_sent_={};sent_motion_.reset();
+}
+SentMotion::XY MouseOutput::unseen(SentMotion::Time ready) const {
+  std::scoped_lock lock(mutex_);
+  return sent_motion_.unseen(ready);
+}
 std::array<int,2> MouseOutput::last_delta() const{std::scoped_lock lock(mutex_);return last_sent_;}
 MouseOutputSnapshot MouseOutput::snapshot() const{std::scoped_lock lock(mutex_);return {last_requested_,last_sent_,queued_count_,sent_count_,failed_count_,dropped_count_,sent_x_,sent_y_,last_send_count_,last_error_,target_window_,pending_.has_value()||in_flight_};}
 void MouseOutput::run(std::stop_token stop){
   SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_ABOVE_NORMAL);
   while(true){
-    std::array<int,2> delta{};
+    PendingMove move{};
     {
       std::unique_lock lock(mutex_);work_ready_.wait(lock,[this,&stop]{return stop.stop_requested()||pending_.has_value();});
-      if(stop.stop_requested()){if(pending_){pending_.reset();++dropped_count_;}break;}
-      delta=*pending_;pending_.reset();in_flight_=true;
+      if(stop.stop_requested()){discard_pending(MouseEventStatus::shutdown_dropped);break;}
+      move=*pending_;pending_.reset();in_flight_=true;
     }
+    const auto& delta=move.delta;
     const WindowTarget target=resolve_target_();unsigned int sent_count=0;std::uint32_t error=ERROR_SUCCESS;
+    std::chrono::steady_clock::time_point send_at{};
     if(!target.handle||target.width<=0||target.height<=0)error=ERROR_NOT_FOUND;
     else if(!is_foreground_(target.handle))error=ERROR_NOT_READY;
-    else if((sent_count=send_input_(delta[0],delta[1]))!=1U){error=GetLastError();if(error==ERROR_SUCCESS)error=ERROR_GEN_FAILURE;}
+    else {
+      send_at=std::chrono::steady_clock::now();
+      if((sent_count=send_input_(delta[0],delta[1]))!=1U){error=GetLastError();if(error==ERROR_SUCCESS)error=ERROR_GEN_FAILURE;}
+    }
+    const auto done=std::chrono::steady_clock::now();
     {
       std::scoped_lock lock(mutex_);target_window_=target.handle;last_send_count_=sent_count;last_error_=error;if(sent_count==1U){last_sent_=delta;++sent_count_;sent_x_+=delta[0];sent_y_+=delta[1];}else {last_sent_={};++failed_count_;}in_flight_=false;
+      if(sent_count==1U)sent_motion_.record(send_at,delta);
+      if(sink_)sink_({move.sequence,move.frame_id,move.delta,last_sent_,sent_count==1U?MouseEventStatus::sent:MouseEventStatus::rejected,error,sent_count,target.handle,move.requested_at,done,send_at});
     }
     send_finished_.notify_all();
   }

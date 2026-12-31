@@ -8,6 +8,7 @@
 #include <iostream>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <mutex>
 #include <thread>
 #include <windows.h>
@@ -15,7 +16,61 @@
 #include "core.hpp"
 #include "hotkey.hpp"
 #include "mouse_output.hpp"
+#include "trace.hpp"
 int main(){
+  {
+    mrzh::SentMotion pending;
+    const auto t0=mrzh::SentMotion::Time{};
+    pending.record(t0,{100,0});
+    const auto near_value=pending.unseen(t0+std::chrono::milliseconds(10));
+    const auto gone=pending.unseen(t0+std::chrono::milliseconds(70));
+    assert(near_value[0]>0 && gone[0]==0);
+    assert(mrzh::SentMotion::residual(100,40)==60);
+    assert(mrzh::SentMotion::residual(20,40)==0);
+    assert(mrzh::SentMotion::residual(-20,40)==-20);
+    std::cout<<"feedback compensation passed: pending credit decays and never reverses\n";
+  }
+  {
+    // Stall the first fake send while two newer frames arrive.
+    std::promise<void> busy,release;
+    auto gate=release.get_future();
+    std::filesystem::path dir;
+    {
+      mrzh::Trace log("runs/trace/simulated");
+      dir=log.directory();assert(!dir.empty());
+      mrzh::MouseOutput out([]{return mrzh::WindowTarget{1,800,600};},
+        [](auto){return true;},[&](int x,int){
+          if(x==1){busy.set_value();gate.wait();}
+          if(x==3){SetLastError(ERROR_ACCESS_DENIED);return 0U;}
+          return 1U;
+        },[&](const auto& e){log.record(e);});
+      out.configure(1,20);
+      for(int i=1;i<=3;++i){
+        mrzh::FrameTrace row{};
+        row.frame=i;row.aim=row.armed=true;row.detections=1;
+        row.target=mrzh::Detection{492,492,508,508,.81F,1,mrzh::BadgeCenters{400,454,600,454,.91F,.81F,72,72}};
+        row.width=row.height=1000;row.focus=392;row.stats={1,1,1,0};
+        row.grab_start=row.ready=row.decision=std::chrono::steady_clock::now();
+        row.control_x=static_cast<float>(i);row.control_y=-22;
+        assert(out.move(row.control_x,row.control_y,row.frame,&row.sequence)==mrzh::MouseMoveResult::queued);
+        assert(row.sequence==row.frame);
+        log.record(row);
+        if(i==1)assert(busy.get_future().wait_for(std::chrono::seconds(2))==std::future_status::ready);
+      }
+      release.set_value();
+      for(int n=0;n<500 && out.snapshot().pending;++n)std::this_thread::sleep_for(std::chrono::milliseconds(2));
+      auto state=out.snapshot();
+      assert(!state.pending && state.dropped_count==1 && state.sent_count==1 && state.failed_count==1);
+    }
+    std::ifstream moves(dir/"moves.csv");
+    std::string line;
+    std::getline(moves,line);
+    assert(std::getline(moves,line) && line.starts_with("2,2,") && line.ends_with(",2,-20,0,0,replaced,0,0"));
+    assert(std::getline(moves,line) && line.starts_with("1,1,") && line.ends_with(",1,-20,1,-20,sent,1,0"));
+    assert(std::getline(moves,line) && line.starts_with("3,3,") && line.ends_with(",3,-20,0,0,failed,0,5"));
+    assert(!std::getline(moves,line));
+    std::cout<<"Trace passed: replacement, send and failure retain frame IDs: "<<dir<<'\n';
+  }
   for(float fps:{30.F,60.F}){
     mrzh::AimmyPointerMotion split(mrzh::AimmyPath::axis_exponential,0.8F,true,0.5F,9.9F,2.F);
     mrzh::AimmyPointerMotion legacy(mrzh::AimmyPath::exponential,0.8F,true,0.5F,9.9F,2.F);
@@ -31,14 +86,14 @@ int main(){
       travel+=b[0];old_noise+=std::abs(a[1]);new_noise+=std::abs(b[1]);
     }
     assert(old_noise==840&&new_noise==0);
-    split.reset();int small=0;
-    for(int i=0;i<20;++i)small+=split.step(2,0,2,0,1.F/fps)[0];
-    assert(small>0);
+    split.reset();int small_steps=0;
+    for(int i=0;i<20;++i)small_steps+=split.step(2,0,2,0,1.F/fps)[0];
+    assert(small_steps>0);
     split.configure(mrzh::AimmyPath::exponential,0.8F,true,0.5F,9.9F,2.F);
     assert(split.step(2,0,2,0,1.F/fps)[0]==2);
     split.configure(mrzh::AimmyPath::axis_exponential,0.8F,true,0.5F,9.9F,2.F);
     assert(split.step(2,0,2,0,1.F/fps)[0]==0);
-    std::cout<<"split fps="<<fps<<" abs_y="<<old_noise<<" -> "<<new_noise<<" same_x="<<travel<<" sustained_2px="<<small<<'\n';
+    std::cout<<"split fps="<<fps<<" abs_y="<<old_noise<<" -> "<<new_noise<<" same_x="<<travel<<" sustained_2px="<<small_steps<<'\n';
   }
   {
     static std::array<bool,256> keys{};

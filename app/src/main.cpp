@@ -1,4 +1,5 @@
 #include <chrono>
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -18,10 +19,11 @@
 #include "ort_detector.hpp"
 #include "pair_detector.hpp"
 #include "preview.hpp"
+#include "trace.hpp"
 namespace {
 std::wstring wide(const std::string& value){if(value.empty())return {};const int size=MultiByteToWideChar(CP_UTF8,0,value.data(),static_cast<int>(value.size()),nullptr,0);std::wstring result(static_cast<size_t>(size),L'\0');MultiByteToWideChar(CP_UTF8,0,value.data(),static_cast<int>(value.size()),result.data(),size);return result;}
 std::string utf8(const std::wstring& value){if(value.empty())return {};const int size=WideCharToMultiByte(CP_UTF8,0,value.data(),static_cast<int>(value.size()),nullptr,0,nullptr,nullptr);std::string result(static_cast<size_t>(size),'\0');WideCharToMultiByte(CP_UTF8,0,value.data(),static_cast<int>(value.size()),result.data(),size,nullptr,nullptr);return result;}
-constexpr std::array<const char*,5> path_names{"cubic_bezier","exponential","linear","perlin_noise","axis_exponential"};
+constexpr std::array<const char*,6> path_names{"cubic_bezier","exponential","linear","perlin_noise","axis_exponential","feedback"};
 int movement_path_id(const std::string& value){
  for(int i=0;i<static_cast<int>(path_names.size());++i)if(value==path_names[i])return i;
  return 0;
@@ -52,8 +54,8 @@ int main(int argc,char** argv){
  SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
  bool headless=false;
  try{
-  std::string config_path="configs/default.ini",dump_frame_path;int frame_limit=0;bool force_cpu=false,test_capture_recovery=false;
-  for(int i=1;i<argc;++i){const std::string arg=argv[i];if(arg=="--config"&&i+1<argc)config_path=argv[++i];else if(arg=="--frames"&&i+1<argc)frame_limit=std::stoi(argv[++i]);else if(arg=="--dump-frame"&&i+1<argc)dump_frame_path=argv[++i];else if(arg=="--test-capture-recovery")test_capture_recovery=true;else if(arg=="--headless")headless=true;else if(arg=="--cpu")force_cpu=true;}
+  std::string config_path="configs/default.ini",dump_frame_path;int frame_limit=0;bool force_cpu=false,test_capture_recovery=false,test_latest_capture=false,test_latest_pipeline=false;
+  for(int i=1;i<argc;++i){const std::string arg=argv[i];if(arg=="--config"&&i+1<argc)config_path=argv[++i];else if(arg=="--frames"&&i+1<argc)frame_limit=std::stoi(argv[++i]);else if(arg=="--dump-frame"&&i+1<argc)dump_frame_path=argv[++i];else if(arg=="--test-capture-recovery")test_capture_recovery=true;else if(arg=="--test-latest-capture")test_latest_capture=true;else if(arg=="--test-latest-pipeline")test_latest_pipeline=true;else if(arg=="--headless")headless=true;else if(arg=="--cpu")force_cpu=true;}
   // Hold a session-local handle for the entire interactive lifetime, including startup.
   std::unique_ptr<void,decltype(&CloseHandle)> instance(nullptr,CloseHandle);
   if(!headless){
@@ -75,8 +77,56 @@ int main(int argc,char** argv){
   const int width=paired?config.get_int("pair","size",mrzh::pair_capture_size):config.get_int("capture","width",320);
   const int height=paired?width:config.get_int("capture","height",320);
   mrzh::DxgiCapture capture(config.get_int("capture","output_index",0),width,height);
-  const int pair_focus=paired?std::max(1,width-2*mrzh::pair_margin.pixels(
-      mrzh::pair_margin.x,capture.desktop_height())):0;
+  if(test_latest_capture){
+   mrzh::LatestCapture latest(capture,config.get_int("capture","timeout_ms",100));
+   mrzh::Frame sample;std::uint64_t cursor=0,skipped=0;const int count=std::max(1,frame_limit>0?frame_limit:120);
+   std::vector<double> ages;ages.reserve(count);
+   for(int i=0;i<count;++i){std::string error;const auto event=latest.next(sample,cursor,error);
+    if(event!=mrzh::CaptureSignal::frame)throw std::runtime_error("latest capture check: "+error);
+    if(sample.width!=capture.capture_width()||sample.height!=capture.capture_height()||sample.bgra.size()!=static_cast<size_t>(sample.width)*sample.height*4)throw std::runtime_error("latest capture returned an invalid frame");
+    skipped+=sample.capture_skipped;
+    if(sample.present_age_ms>=0)ages.push_back(sample.present_age_ms);
+    if(i+1<count)Sleep(30); // force the consumer behind capture to exercise latest-only replacement
+   }
+   std::sort(ages.begin(),ages.end());
+   const auto percentile=[&](double q){const double p=(ages.size()-1)*q;const auto lo=static_cast<size_t>(p),hi=static_cast<size_t>(std::ceil(p));return ages[lo]+(ages[hi]-ages[lo])*(p-lo);};
+   double age_sum=0;for(const double age:ages)age_sum+=age;
+   std::cout<<"latest_capture_frames="<<count<<" skipped="<<skipped<<" final_sequence="<<cursor<<" size="<<sample.width<<'x'<<sample.height
+            <<" present_age_n="<<ages.size()<<" mean_ms="<<(ages.empty()?0:age_sum/ages.size())
+            <<" p95_ms="<<(ages.empty()?0:percentile(.95))<<'\n';return 0;
+  }
+  const int requested_focus=config.get_int("pair","focus",0);
+  const auto focus_size=[&]{
+    const int size=std::min(capture.capture_width(),capture.capture_height());
+    return !paired?0:requested_focus>0?std::min(size,requested_focus):
+      std::max(1,size-2*mrzh::pair_margin.pixels(mrzh::pair_margin.x,capture.desktop_height()));
+  };
+  int pair_focus=focus_size();
+  if(test_latest_pipeline){
+   mrzh::LatestCapture latest(capture,config.get_int("capture","timeout_ms",100));
+   std::unique_ptr<mrzh::PairDetector> pair_test;std::unique_ptr<mrzh::OrtDetector> person_test;
+   const float first=config.get_float(paired?"pair":"model",paired?"red":"confidence",0.79F);
+   const float second=config.get_float(paired?"pair":"model",paired?"blue":"iou",0.64F);
+   if(paired)pair_test=std::make_unique<mrzh::PairDetector>();
+   else person_test=std::make_unique<mrzh::OrtDetector>(model.wstring(),config.get_int("model","input_size",320),first,second,config.get_bool("model","use_cuda",true)&&!force_cpu);
+   mrzh::Frame sample;std::uint64_t cursor=0,skipped=0;const int count=std::max(1,frame_limit>0?frame_limit:120);
+   std::vector<double> ages,inference;ages.reserve(count);inference.reserve(count);
+   for(int i=0;i<count;++i){std::string error;const auto event=latest.next(sample,cursor,error);
+    if(event!=mrzh::CaptureSignal::frame)throw std::runtime_error("latest pipeline check: "+error);
+    const auto ready=std::chrono::steady_clock::now();double infer_ms=0;
+    if(pair_test)pair_test->infer(sample,capture.desktop_height(),first,second,infer_ms,pair_focus);
+    else person_test->infer(sample,infer_ms);
+    const auto decision=std::chrono::steady_clock::now();
+    if(sample.present_age_ms>=0)ages.push_back(sample.present_age_ms+std::chrono::duration<double,std::milli>(decision-ready).count());
+    inference.push_back(infer_ms);skipped+=sample.capture_skipped;
+   }
+   std::sort(ages.begin(),ages.end());std::sort(inference.begin(),inference.end());
+   const auto p95=[](const std::vector<double>& values){if(values.empty())return 0.0;const double p=(values.size()-1)*.95;const auto lo=static_cast<size_t>(p),hi=static_cast<size_t>(std::ceil(p));return values[lo]+(values[hi]-values[lo])*(p-lo);};
+   double age_sum=0,infer_sum=0;for(const double value:ages)age_sum+=value;for(const double value:inference)infer_sum+=value;
+   std::cout<<"latest_pipeline_frames="<<count<<" skipped="<<skipped<<" capture_sequence="<<cursor
+            <<" present_to_decision_mean_ms="<<(ages.empty()?0:age_sum/ages.size())<<" p95_ms="<<p95(ages)
+            <<" infer_mean_ms="<<(inference.empty()?0:infer_sum/inference.size())<<" infer_p95_ms="<<p95(inference)<<'\n';return 0;
+  }
   if(paired)runtime_log("pair capture="+std::to_string(width)+" focus="+std::to_string(pair_focus));
   if(test_capture_recovery){std::string recovery_error;if(!capture.recover(recovery_error))throw std::runtime_error("capture recovery self-test failed: "+recovery_error);}
   mrzh::PanelSettings active=load_panel(config);
@@ -95,7 +145,9 @@ int main(int argc,char** argv){
   mrzh::AimmyPointerMotion controller(movement_path(active.movement_path),active.aimmy_sensitivity,active.ema_enabled,active.ema_smoothing,active.exponential_edge_boost,active.exponential_min_speed);std::mt19937 jitter_rng(std::random_device{}());
   mrzh::KalmanTracker tracker(active.process_noise,active.measurement_noise);mrzh::TargetLock target_lock;
   const int configured_hotkey=config.get_int("hotkey","key",VK_F8);mrzh::Hotkey hotkey(configured_hotkey==VK_F12?VK_F8:configured_hotkey);
-  mrzh::MouseOutput mouse_output(game_exe,game_class);
+  mrzh::Trace trace(headless?"runs/trace/headless":"runs/trace");
+  runtime_log(trace.directory().empty()?"trace unavailable":"trace="+trace.directory().string());
+  mrzh::MouseOutput mouse_output(game_exe,game_class,[&trace](const mrzh::MouseOutputEvent& e){trace.record(e);});
   mrzh::PanelSettings saved=active;int saved_hotkey=hotkey.key();
   const auto persist=[&]{
    auto settings=active;
@@ -121,6 +173,8 @@ int main(int argc,char** argv){
     if(!overlay->available()){preview->set_overlay_available(false,overlay->unavailable_reason());active.overlay_enabled=false;}else overlay->set_enabled(active.overlay_enabled);
     hotkey.start_sampling();
   }
+  std::unique_ptr<mrzh::LatestCapture> latest_capture;
+  if(preview)latest_capture=std::make_unique<mrzh::LatestCapture>(capture,config.get_int("capture","timeout_ms",100));
   if(preview)preview->set_hotkey_status(hotkey.enabled(),mrzh::Hotkey::name(hotkey.key()),false);
   mouse_output.configure(1.0F,active.max_speed);
   const std::string input_mode=preview?"key_state_no_hooks":"disabled_headless";
@@ -140,6 +194,11 @@ int main(int argc,char** argv){
   std::cout<<"provider="<<provider<<" model="<<detector_name<<" output_enabled="<<(preview?"true":"false")<<" aim_enabled=false\n"<<"capture="<<capture.description()<<'\n'<<"overlay="<<(overlay?(overlay->available()?"available_capture_excluded":"unavailable"):"disabled_headless")<<" input="<<input_mode<<'\n';
   runtime_log("started; detector="+provider+"; model="+detector_name+"; input="+input_mode+"; movement_path="+movement_path_name(active.movement_path)+"; "+capture.description());
   auto previous=std::chrono::steady_clock::now(),diagnostic_previous=previous;int frames=0;bool frame_dumped=false;MouseDiagnostic mouse_diagnostic;mouse_diagnostic.reset(mouse_output);if(preview)mouse_diagnostic_log("session started; input="+input_mode+"; output=foreground_sendinput; target="+input_executable);
+  auto panel_refresh_previous=std::chrono::steady_clock::time_point::min();
+  auto visual_refresh_previous=std::chrono::steady_clock::time_point::min();
+  mrzh::Frame frame; // retain the pixel allocation across captures
+  std::uint64_t capture_cursor=0;
+  unsigned timeouts=0;
   while(frame_limit<=0||frames<frame_limit){
    if(preview&&!preview->pump()){runtime_log("normal exit requested: "+utf8(preview->close_reason()));break;}
    if(preview&&preview->consume_bind_request()){
@@ -149,7 +208,9 @@ int main(int argc,char** argv){
    refresh_input();
    if(preview&&hotkey.capturing())hotkey.poll_capture();
    const int previous_path=active.movement_path;
-   if(preview){
+   const auto loop_start=std::chrono::steady_clock::now();
+   if(preview&&loop_start-panel_refresh_previous>=std::chrono::milliseconds(20)){
+    panel_refresh_previous=loop_start;
     preview->set_hotkey_status(hotkey.enabled(),mrzh::Hotkey::name(hotkey.key()),hotkey.capturing());
     active=preview->settings();
     if(person)person->set_thresholds(active.confidence,active.iou);
@@ -170,26 +231,67 @@ int main(int argc,char** argv){
     if(!event.empty()&&event!=last_order_event)runtime_log(event);
     last_order_event=event;
    }
-   mrzh::Frame frame;std::string error;const auto capture_result=capture.grab(frame,config.get_int("capture","timeout_ms",100),error);
-   if(capture_result==mrzh::CaptureResult::timeout)continue;
-   if(capture_result==mrzh::CaptureResult::recoverable_error){mouse_output.reset();tracker.reset();target_lock.reset();controller.reset();if(preview)preview->set_output_status(L"画面采集中断，鼠标输出已暂停，正在自动恢复",true);runtime_log(error);Sleep(250);std::string recovery_error;if(capture.recover(recovery_error)){if(overlay)overlay->reposition(capture.capture_left(),capture.capture_top(),capture.capture_width(),capture.capture_height());runtime_log("DXGI capture recovered; aim state preserved; "+capture.description());}else runtime_log("DXGI recovery retry failed: "+recovery_error);continue;}
+   mrzh::FrameTrace row{};
+   row.grab_start=std::chrono::steady_clock::now();
+   std::string error;mrzh::CaptureResult capture_result=mrzh::CaptureResult::frame;
+   if(latest_capture){
+    const auto event=latest_capture->next(frame,capture_cursor,error);
+    if(event==mrzh::CaptureSignal::recoverable_error){capture_result=mrzh::CaptureResult::recoverable_error;}
+    else if(event==mrzh::CaptureSignal::recovered){
+     if(overlay)overlay->reposition(capture.capture_left(),capture.capture_top(),capture.capture_width(),capture.capture_height());
+     runtime_log("DXGI capture recovered; aim state preserved; "+capture.description());continue;
+    }else if(event==mrzh::CaptureSignal::fatal_error){capture_result=mrzh::CaptureResult::fatal_error;}
+   }else capture_result=capture.grab(frame,config.get_int("capture","timeout_ms",100),error);
+   row.ready=std::chrono::steady_clock::now();
+   if(capture_result==mrzh::CaptureResult::timeout){++timeouts;continue;}
+   if(capture_result==mrzh::CaptureResult::recoverable_error){mouse_output.reset();tracker.reset();target_lock.reset();controller.reset();if(preview)preview->set_output_status(L"画面采集中断，鼠标输出已暂停，正在自动恢复",true);runtime_log(error);if(!latest_capture){Sleep(250);std::string recovery_error;if(capture.recover(recovery_error)){if(overlay)overlay->reposition(capture.capture_left(),capture.capture_top(),capture.capture_width(),capture.capture_height());runtime_log("DXGI capture recovered; aim state preserved; "+capture.description());}else runtime_log("DXGI recovery retry failed: "+recovery_error);}continue;}
    if(capture_result==mrzh::CaptureResult::fatal_error)throw std::runtime_error(error);
    if(!dump_frame_path.empty()&&!frame_dumped){save_bmp(frame,dump_frame_path);frame_dumped=true;std::cout<<"captured_frame="<<std::filesystem::absolute(dump_frame_path).string()<<'\n';}
    const auto now=std::chrono::steady_clock::now();const float dt=std::chrono::duration<float>(now-previous).count();previous=now;double inference_ms=0;
-   auto detections=paired?pair->infer(frame,capture.desktop_height(),active.confidence,active.iou,inference_ms,pair_focus)
+   pair_focus=focus_size();
+   auto detections=paired?pair->infer(frame,capture.desktop_height(),active.confidence,active.iou,inference_ms,pair_focus,&row.stats)
                          :person->infer(frame,inference_ms);
    // Apply taps and emergency stops observed during inference before output.
    refresh_input();
    auto target=target_lock.select(detections,frame.width*0.5F,frame.height*0.5F,active.preferred_class,active.single_target_lock,active.lock_radius);std::optional<std::array<float,2>> predicted;float control_x=0,control_y=0;
-   if(hotkey.enabled()&&target){predicted=tracker.update(target->center_x(),target->center_y(),dt);const float error_x=target->center_x()-frame.width*0.5F,error_y=target->center_y()-frame.height*0.5F;const int jitter=std::clamp(active.mouse_jitter,0,15);std::uniform_int_distribution<int> random_jitter(-jitter,jitter);const auto movement=controller.step(error_x,error_y,error_x,error_y,dt,random_jitter(jitter_rng),random_jitter(jitter_rng));control_x=static_cast<float>(movement[0]);control_y=static_cast<float>(movement[1])*std::clamp(active.y_rate_multiplier,0.1F,2.0F);}else if(!target){tracker.reset();controller.reset();}
+   if(hotkey.enabled()&&target){
+    predicted=tracker.update(target->center_x(),target->center_y(),dt);
+    const float error_x=target->center_x()-frame.width*0.5F,error_y=target->center_y()-frame.height*0.5F;
+    if(movement_path(active.movement_path)==mrzh::AimmyPath::feedback)
+      row.unseen=mouse_output.unseen(row.ready);
+    const int jitter=std::clamp(active.mouse_jitter,0,15);
+    std::uniform_int_distribution<int> random_jitter(-jitter,jitter);
+    const auto movement=controller.step(error_x,error_y,error_x,error_y,dt,random_jitter(jitter_rng),random_jitter(jitter_rng),row.unseen);
+    control_x=static_cast<float>(movement[0]);
+    control_y=static_cast<float>(movement[1])*std::clamp(active.y_rate_multiplier,0.1F,2.0F);
+   }else if(!target){tracker.reset();controller.reset();}
    const bool output_armed=preview&&preview->output_armed();mrzh::MouseMoveResult move_result=mrzh::MouseMoveResult::idle;
-   if(output_armed&&hotkey.enabled()&&target)move_result=mouse_output.move(control_x,control_y);else mouse_output.reset();
+   row.decision=std::chrono::steady_clock::now();
+   row.frame=static_cast<std::uint64_t>(frames)+1;
+   row.aim=hotkey.enabled();row.armed=output_armed;
+   if(output_armed&&row.aim&&target)move_result=mouse_output.move(control_x,control_y,row.frame,&row.sequence);else mouse_output.reset();
+   row.dt_ms=dt*1000.;row.inference_ms=inference_ms;row.timeouts=latest_capture?frame.capture_timeouts:timeouts;timeouts=0;
+   row.accumulated=frame.accumulated;row.capture_skipped=frame.capture_skipped;row.present_age_ms=frame.present_age_ms;
+   row.acquire_ms=frame.acquire_ms;row.copy_submit_ms=frame.copy_submit_ms;
+   row.map_wait_ms=frame.map_wait_ms;row.row_copy_ms=frame.row_copy_ms;
+   row.left=capture.capture_left();row.top=capture.capture_top();
+   row.width=frame.width;row.height=frame.height;row.focus=pair_focus;
+   row.detections=static_cast<int>(detections.size());row.target=target;
+   row.control_x=control_x;row.control_y=control_y;row.settings=active;
+   trace.record(row);
    if(preview){mouse_diagnostic.record(hotkey.enabled(),output_armed,detections,target,control_x,control_y,move_result,mouse_output);if(now-diagnostic_previous>=std::chrono::seconds(1)){mouse_diagnostic_log(mouse_diagnostic.summary());mouse_diagnostic.reset(mouse_output);diagnostic_previous=now;}}
-   if(preview){const auto output_state=mouse_output.snapshot();if(!output_armed)preview->set_output_status(L"真实输入：关（F12 紧急停止）",true);else if(!hotkey.enabled())preview->set_output_status(L"真实输入：已就绪，等待开启辅瞄",false);else if(!target)preview->set_output_status(L"真实输入：已就绪，等待识别目标",false);else if(output_state.last_error==ERROR_NOT_FOUND&&!output_state.pending)preview->set_output_status(L"真实输入：未找到 "+wide(input_executable)+L" 游戏窗口",true);else if(output_state.last_error==ERROR_NOT_READY&&!output_state.pending)preview->set_output_status(L"真实输入：请先切回游戏前台",true);else if(output_state.failed_count>0&&output_state.last_send_count==0&&!output_state.pending)preview->set_output_status(L"真实输入：发送失败，请尝试管理员运行",true);else preview->set_output_status(L"真实输入：工作中（F12 紧急停止）",false);}
+   if(preview&&now-visual_refresh_previous>=std::chrono::milliseconds(33)){
+    visual_refresh_previous=now;
+    const auto output_state=mouse_output.snapshot();
+    if(!output_armed)preview->set_output_status(L"真实输入：关（F12 紧急停止）",true);else if(!hotkey.enabled())preview->set_output_status(L"真实输入：已就绪，等待开启辅瞄",false);else if(!target)preview->set_output_status(L"真实输入：已就绪，等待识别目标",false);else if(output_state.last_error==ERROR_NOT_FOUND&&!output_state.pending)preview->set_output_status(L"真实输入：未找到 "+wide(input_executable)+L" 游戏窗口",true);else if(output_state.last_error==ERROR_NOT_READY&&!output_state.pending)preview->set_output_status(L"真实输入：请先切回游戏前台",true);else if(output_state.failed_count>0&&output_state.last_send_count==0&&!output_state.pending)preview->set_output_status(L"真实输入：发送失败，请尝试管理员运行",true);else preview->set_output_status(L"真实输入：工作中（F12 紧急停止）",false);
+   }
    ++frames;const int print_every=config.get_int("display","print_every",30);if(frames==1||frames%print_every==0)std::cout<<"frame="<<frames<<" aim="<<(hotkey.enabled()?"on":"off")<<" detections="<<detections.size()<<" inference_ms="<<inference_ms<<" control="<<control_x<<','<<control_y<<" aimmy_sensitivity="<<active.aimmy_sensitivity<<" ema="<<(active.ema_enabled?"on":"off")<<'\n';
-   if(preview)preview->update(frame,detections,target,predicted,control_x,control_y,inference_ms,provider);
-   if(overlay){const auto sent=mouse_output.last_delta();overlay->update(detections,target,predicted,hotkey.enabled(),control_x,control_y,active.aimmy_sensitivity,active.ema_smoothing,active.ema_enabled,sent[0],sent[1],inference_ms);}
+   if(now-visual_refresh_previous<std::chrono::milliseconds(1)){
+    if(preview)preview->update(frame,detections,target,predicted,control_x,control_y,inference_ms,provider);
+    if(overlay){const auto sent=mouse_output.last_delta();overlay->update(detections,target,predicted,hotkey.enabled(),control_x,control_y,active.aimmy_sensitivity,active.ema_smoothing,active.ema_enabled,sent[0],sent[1],inference_ms);}
+   }
   }
+  latest_capture.reset();
   if(preview){if(mouse_diagnostic.frames>0)mouse_diagnostic_log(mouse_diagnostic.summary());mouse_diagnostic_log("session stopped");active=preview->settings();if(!same_panel(active,saved)||hotkey.key()!=saved_hotkey)persist();}
   runtime_log("stopped normally after "+std::to_string(frames)+" frames");std::cout<<"completed_frames="<<frames<<'\n';return 0;
  }catch(const std::exception& e){runtime_log(std::string("fatal: ")+e.what());std::cerr<<"fatal: "<<e.what()<<'\n';if(!headless)MessageBoxW(nullptr,wide(std::string("程序遇到错误，详情已写入 runs\\mrzh.log：\n")+e.what()).c_str(),L"MRZH 运行错误",MB_OK|MB_ICONERROR);return 1;}

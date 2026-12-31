@@ -1,0 +1,105 @@
+# 端到端延迟优化接手文档
+
+## 2026-12-31 19:00: MRZH desktop test
+
+Desktop `MRZH.lnk` now uses the `b67d760` red matcher in this working tree, with the existing latest-frame capture and `runs/trace` logging. Source and module backup: `runs/peaks/pre-live/`. For OpenCV rollback set `_native_peaks = None` in `python_test/skull.py` and restart. See `docs/testing.md` for the replay versus live test distinction.
+
+## 2026-12-31：本轮检测目标
+
+当前 `codex/feedback` 分支另有一版延迟补偿控制器，默认配置为 `movement_path = feedback`。它只记录成功发送的鼠标事件，按 40 ms 全效和 20 ms 衰减扣除尚未体现在画面上的估计位移；如果估计足以覆盖当前误差则停住，不会主动反向。该版本仍需实战验证，主工作树尚未切换。
+
+有配对帧的完整检测均值低于 5 ms，计时为 `PairDetector::infer`。两段录像 745 个固定命中帧：连续回放 6.788 → 4.456 ms，P95 10.581 → 6.394 ms；逐帧交替解码和校验时 4.606 ms，第二段单独 5.028 ms。2,943 帧非计时输出相同。实战运行的端到端指标仍需另测。详见 `docs/testing.md` 与 `runs/five/summary.json`。启动入口仍为 `MRZH.exe`，会在 `build_diag` 构建 `_pair_pixels.pyd`；旧算法基准为 `codex/pair-five` 的 `97a9ace` 中两个 Python 检测文件。
+
+## 原端到端目标（历史口径）
+
+目标是让当前识别与跟踪程序更快地对新画面作出响应。验收指标按同一画面帧定义：
+
+`该帧在桌面呈现的时间 → 程序为该帧发出鼠标输入调用的时间 ≤ 10 ms`
+
+必须使用 DXGI 呈现时间和鼠标输出事件的帧号、请求号进行关联。模型推理耗时、采集返回后的耗时、或只有中位数的单项成绩，都不能单独代表端到端结果。分别报告 p50、p95、p99、最大值以及样本量；同时说明完整运行区间、游戏是否在前台、面板预览和悬浮层的开关状态。
+
+## 当前项目和运行方式
+
+- 项目根目录：`G:\code base\mod creater\mrzh`
+- 当前分支：`codex/review-four`
+- 主要入口：根目录 `MRZH.exe`。它通过 `scripts/run_cpp.ps1` 设置运行目录和依赖环境，并调用 `build_diag\mrzh_live.exe`。
+- 当前默认识别路径：`[model] detector=pair`，在 1000×1000 居中采集图上运行红蓝骷髅匹配；目标输出是估算躯干点。
+- 当前工作树有大量已有改动和未跟踪文件，属于现有项目工作内容。新对话应先运行 `git status --short`，只检查和修改延迟任务涉及的文件，不重置、清理或整体覆盖工作树。
+- 项目约定在根目录 `AGENTS.md`。构建脚本为 `scripts/build_cpp.ps1`；完整检查脚本为 `scripts/test_all.ps1`。本任务应只运行与实际改动相关的必要检查。
+
+## 已有实测基线
+
+来源：`runs/trace/2026-12-31-02-35-15.757293_33000/frames.csv` 与 `moves.csv`。使用同一帧号关联采集记录和发送记录后得到：
+
+| 阶段 | p50 | p95 | p99 | 最大值 |
+| --- | ---: | ---: | ---: | ---: |
+| DXGI 呈现帧年龄（取帧完成时） | 7.226 ms | 18.603 ms | 31.125 ms | 171.646 ms |
+| 取帧完成到决策时间 | 2.410 ms | 9.323 ms | 13.323 ms | 26.727 ms |
+| 决策到鼠标发送调用 | 0.047 ms | 0.144 ms | 0.211 ms | 5.482 ms |
+| 取帧完成到鼠标发送调用 | 7.491 ms | 14.405 ms | 16.553 ms | 19.642 ms |
+| DXGI 呈现到鼠标发送调用 | 15.561 ms | 24.907 ms | 30.627 ms | 41.452 ms |
+
+该基线有 45,438 条帧记录、45,870 条决策记录和 1,626 条含发送时间的鼠标记录。现有 trace 总结为 `lost_records=0`、`write_error=0`。基线说明程序拿到帧后的处理和画面本身的年龄都占了延迟；但它没有拆开 DXGI 等待、GPU 读回和像素复制各自耗时。
+
+基线配置记录的有效配对焦点为 392 px。`configs/default.ini` 中 `capture.timeout_ms=100`；这表示等候新桌面帧的上限，不是稳定帧率或 10 ms 保证。运行日志和 CSV 要用于判断游戏、桌面合成和采集器的实际节奏。
+
+## 代码和证据位置
+
+- `app/src/main.cpp`：主循环、参数刷新、识别调用、决策、trace 记录、预览和悬浮层更新。
+- `app/src/dxgi_capture.cpp`、`app/include/dxgi_capture.hpp`：DXGI 帧采集、CPU staging 读回、呈现时间年龄、采集尺寸。
+- `app/src/pair_detector.cpp`、`app/include/pair_detector.hpp`、`python_test/skull_pair.py`：native 到 Python 的配对识别路径和图像匹配。
+- `app/src/mouse_output.cpp`、`app/include/mouse_output.hpp`：独立鼠标发送线程及事件时间戳。
+- `app/src/trace.cpp`、`app/include/trace.hpp`：`frames.csv` / `moves.csv` 记录与队列关联。
+- `app/src/preview.cpp`、`app/include/preview.hpp`：控制面板预览绘制和可调参数读取。
+- `app/src/overlay.cpp`、`app/include/overlay.hpp`：游戏画面悬浮识别层。
+- `docs/architecture.md`：识别与运行架构；`docs/testing.md`：此前识别和采集验证证据。
+
+## 中断前正在进行的改动
+
+以下更改已出现在工作树中，但在本次中断前没有完成构建或验证：
+
+1. `app/src/main.cpp` 将 `Frame` 移到循环外，意图复用 BGRA 像素缓冲，减少每轮重新分配。
+2. 同文件把面板参数读取和控制器配置频率限制到约 20 ms 一次，并意图把预览、悬浮层和输入状态文字更新限制到约 33 ms 一次。
+3. 当前视觉更新逻辑需要先整理。它以 `visual_refresh_previous` 是否刚被预览刷新分支更新来决定是否刷新；刷新分支本身带有 `preview` 条件。因此当没有 `preview`、只有 overlay 时，overlay 更新条件不会成立。即使当前默认入口同时开启预览，也应改成清楚的每轮 `refresh_visuals` 布尔值，并让 preview 和 overlay 各自按该标志更新，然后再编译。
+4. `app/include/dxgi_capture.hpp` / `app/src/dxgi_capture.cpp` 现有差异包含此前已做的 capture margin 与帧呈现年龄记录。保留这些差异；它们不是本次新增的优化结果。
+5. `app/src/preview.cpp` / `app/include/preview.hpp` 已有其他未提交功能改动。中断前没有成功修改预览类实现来提供缓冲区引用或共享帧存储；主循环节流预览只避免部分复制，实际每次 `preview->update` 仍会复制 `Frame`。
+
+中断前最后一次查看的状态是：上述源码 diff 存在；没有证据显示新的 C++ 编译、自动化测试、同视频 replay 或实时游戏 trace 已运行。不要把这组性能改动写成通过验证。
+
+## 推荐接手顺序
+
+1. 重新查看项目和上级适用的 `AGENTS.md`，并记录 `git status --short`。确认当前 `build_diag` 是否可安全重编译；若目标进程占用可执行文件，另用项目内独立构建目录。
+2. 阅读 `app/src/main.cpp` 中从 `panel_refresh_previous` 到循环尾部的当前差异。先把视觉更新节流改成独立的明确条件，确保仅预览、仅 overlay、两者同时启用和 headless 路径行为都清楚。让实时控制继续逐帧读取最新输入状态；只节流绘制和低优先级状态文字，不节流目标控制或实际输出。
+3. 决定是否继续“20 ms 读面板一次”。滑块参数更新会有最多约 20 ms 的采纳间隔。若保留，验证热键切换、紧急停止、重置、保存和参数调整没有被延迟或丢失；如果 UI 命令目前只在该分支消费，需要把离散命令和高优先级输入状态留在每轮处理。
+4. 构建并运行最小相关检查。至少包括项目 C++ 构建、pair replay 的合成样本与已录制视频等价性；需要时再运行对应 native core、overlay 检查。不要只依靠编译来说明延迟已经下降。
+5. 对同一视频、同一采集裁剪、阈值、focus 和帧区间运行前后 replay，逐帧比较配对数量、坐标和分数，同时报告匹配耗时分位数。这只检验离线匹配，不代表桌面到鼠标的端到端延迟。
+6. 通过实际交互会话生成新的 trace。让用户按自己的测试场景运行程序，再读取新会话 `frames.csv`、`moves.csv` 和 `summary.txt`。用同一帧号和 sequence 关联鼠标事件，计算呈现到 send、ready 到 decision、decision 到 send 的 p50/p95/p99/max；同时检查积压、替换、失败、超时和 trace 丢记录。
+7. 若呈现年龄本身仍是主导项，下一阶段分别为 `AcquireNextFrame`、`CopySubresourceRegion`、`Map` 阻塞和 CPU 行复制加入微秒级时间戳。每次只改变一个热点，并用日志证实收益。可评估 D3D11 staging ring、直接裁 ROI 读回或更快的帧路径，但每一种都要复核帧新鲜度、像素内容和配对结果。
+8. 将已经测过的结论追加到 `docs/testing.md`，把稳定的采集和节流设计记录到 `docs/architecture.md`。保留旧基线，写清测试环境、配置、trace 路径、样本量和分位数。
+
+## 端到端验收记录格式
+
+每次对比都记录：
+
+- commit / 工作树摘要，以及本次具体代码差异；
+- 显示器分辨率、刷新率、游戏显示模式、采集窗口尺寸和 DXGI adapter；
+- detector、模型/配对阈值、focus、预览和 overlay 状态；
+- 运行开始和结束时间、帧数、关联到发送调用的样本数；
+- 呈现→采集完成、呈现→决策、呈现→发送、采集完成→决策、决策→发送的 p50/p95/p99/max；
+- `AccumulatedFrames`、采集 timeout、无目标帧、发送状态和 trace 丢记录数；
+- 对应 trace 目录及可复现命令。
+
+结果说明只对所测配置和会话负责。达成条件按呈现到发送的样本分布判断；若用户要求每帧都在 10 ms 内，则还需明确报告任何超限样本，而不能只报平均值或中位数。
+
+## 2026-12-31 延迟优化进展
+
+- 重新核对原基线目录后，`frames.csv` 实际有 45,870 条数据行和 45,870 个不同帧号；`moves.csv` 有 1,626 条数据行，均为 `sent`。此前“45,438 条帧记录、45,870 条决策记录”的描述与文件不符。复算百分位时也要注明采用的分位数算法。
+- `PairDetector` 不再先把整张 BGRA 帧转换成 BGR；现在只把红候选扫描区和每个蓝标局部搜索区转换成连续 BGR。72 次样本图片回放的坐标、分数完全一致；平均 detector 时间从 12.836 ms 降至 11.982 ms，P95 为 23.528 ms 到 23.974 ms，说明目前证据支持均值改善，未显示尾部改善。
+- 新 trace 增加 `acquire_ms`、`copy_submit_ms`、`map_wait_ms`、`row_copy_ms`、`red_ms` 和 `blue_ms`，用来决定下一步应优化等待、读回、行复制还是识别。
+- 预览刷新现在引用主循环的 BGRA 帧缓冲，不再复制整帧。主线程在下一次覆盖该缓冲前会先 pump 窗口消息，因此绘制期间帧数据有效；独立 UI 线程若将来引入，必须改回拥有缓冲或同步复制。
+- `scripts/timeline.py` 在合并 trace 后会打印已关联 `sent` 样本的 mean、P50/P95/P99、最大值和超过 20 ms 的数量，采用线性插值百分位；被拒绝或丢弃的请求仍按状态统计，不混入发送延迟。
+- 交互模式已改为 DXGI 后台采集和单槽 latest-only 帧传递；headless 继续走同步路径。`capture_skipped` 记录采集线程已完成、但在送入检测前被新帧覆盖的帧数。消费端包含等待期间的时间修正到 `present_age_ms`。缓冲所有权交换后，本机故意每帧延迟消费 30 ms 的 60 帧检查替换 258 帧，呈现年龄 mean/P95 为 6.28/10.80 ms，尺寸 1000×1000。它验证了替换机制，不代表游戏延迟结果。
+- 新 Release 构建、latest-only 采集检查、同步 headless smoke、配对 replay 与 native core 检查均通过。下一步仍需在游戏前台测量呈现到实际发送的分布。
+- 消费端已从复制整帧改为在三块帧缓冲之间交换所有权。本机 600 帧 latest pipeline 测得呈现到决策 mean/P95=4.78/7.68 ms、推理 mean/P95=2.24/3.87 ms、替换 27 帧；同桌面 600 帧同步路径为 4.48/6.83 ms、推理 2.26/4.00 ms。无目标负载下同步略快，后台采集对目标帧高负载场景的收益还未验证；这两组都没有真实鼠标发送事件。
+- 本机 600 帧 headless 会话的呈现到决策 mean/P95 为 3.487/5.634 ms，trace 无丢记录；但该会话没有游戏目标和鼠标发送事件，不能证明交互式端到端目标。
+- 编译、配对 replay、Python 单元、native core、timer 和 180 帧 headless 检查通过。Overlay 检查两次在既有 topmost-order assertion 失败，尚未验证。当前下一步是取得相同游戏场景下、辅瞄启用并产生真实发送事件的 trace，再按帧与 sequence 计算呈现到发送 mean/P95/P99/max。不能用 headless 结果替代这项验收。

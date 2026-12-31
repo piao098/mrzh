@@ -1,4 +1,5 @@
 #include "core.hpp"
+#include "feedback.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -86,20 +87,25 @@ int AimmyPointerMotion::Axis::step(float command,float error,int jitter,float sm
   const double speed=std::clamp(static_cast<double>(command)*current_direction,0.0,magnitude);if(filtered==0||speed==0||smoothing>=1)filtered=speed;else filtered+=(1-std::pow(1-std::clamp(static_cast<double>(smoothing),0.0,1.0),frames))*(speed-filtered);
   const int jitter_limit=static_cast<int>(std::abs(filtered)/2);jitter=std::clamp(jitter,-jitter_limit,jitter_limit);const double adjusted=std::clamp(filtered+current_direction*jitter,0.0,magnitude);const double delta=frames==1?adjusted:magnitude*(1-std::pow(1-adjusted/magnitude,frames));const double output_limit=std::floor(magnitude+0.5);const double desired=std::min(std::min(output_limit,std::max(1.0,150.0*frames)),delta+remainder);const int output=static_cast<int>(desired);remainder=desired-output;return current_direction*output;
 }
-std::array<int,2> AimmyPointerMotion::step(float target_x,float target_y,float observed_x,float observed_y,float dt,int jitter_x,int jitter_y){
+std::array<int,2> AimmyPointerMotion::step(float target_x,float target_y,float observed_x,float observed_y,float dt,int jitter_x,int jitter_y,std::array<float,2> unseen){
+  if(path_==AimmyPath::feedback){
+    target_x=observed_x=SentMotion::residual(observed_x,unseen[0]);
+    target_y=observed_y=SentMotion::residual(observed_y,unseen[1]);
+  }
   const float frames=has_previous_?std::clamp(60.0F*std::max(0.0F,dt),0.0F,4.0F):1.0F;
   has_previous_=true;
-  const auto value=command(path_,target_x,target_y,sensitivity_,exponential_edge_boost_,exponential_min_speed_);
+  const auto curve=path_==AimmyPath::feedback?AimmyPath::axis_exponential:path_;
+  const auto value=command(curve,target_x,target_y,sensitivity_,exponential_edge_boost_,exponential_min_speed_);
   const float smoothing=ema_enabled_?ema_smoothing_:1.0F;
   std::array<int,2> output{x_.step(value[0],observed_x,jitter_x,smoothing,frames),
                            y_.step(value[1],observed_y,jitter_y,smoothing,frames)};
-  if(path_==AimmyPath::exponential||path_==AimmyPath::axis_exponential){
+  if(curve==AimmyPath::exponential||curve==AimmyPath::axis_exponential){
     const auto boost=[&](int delta,double distance){
       const double t=std::clamp(distance/160.0,0.0,1.0);
       const double gain=1.0+(exponential_edge_boost_-1.0)*t*t*(3.0-2.0*t);
       return std::clamp(static_cast<int>(std::lround(delta*gain)),-600,600);
     };
-    if(path_==AimmyPath::axis_exponential){
+    if(curve==AimmyPath::axis_exponential){
       // A large error on one axis must not amplify noise on the other.
       output[0]=boost(output[0],std::abs(target_x));
       output[1]=boost(output[1],std::abs(target_y));

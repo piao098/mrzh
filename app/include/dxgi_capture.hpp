@@ -1,12 +1,25 @@
 #pragma once
+#include <chrono>
+#include <condition_variable>
 #include <cstdint>
+#include <deque>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 #include <d3d11.h>
 #include <dxgi1_2.h>
 #include <wrl/client.h>
 namespace mrzh {
-struct Frame { int width{}, height{}; std::vector<std::uint8_t> bgra; };
+struct Frame {
+  int width{}, height{};
+  std::vector<std::uint8_t> bgra;
+  unsigned accumulated{};
+  double present_age_ms{-1}; // -1: no desktop presentation timestamp
+  double acquire_ms{}, copy_submit_ms{}, map_wait_ms{}, row_copy_ms{};
+  std::uint64_t capture_sequence{}, capture_skipped{};
+  unsigned capture_timeouts{};
+};
 struct CaptureMargin {
   int x{}, y{}; // per side, expressed in 1440p pixels
   int pixels(int nominal, int display_height) const {
@@ -40,5 +53,32 @@ class DxgiCapture {
   CaptureMargin margin_;
   int desktop_left_{},desktop_top_{},desktop_width_{},desktop_height_{};
   int width_{}, height_{}, source_x_{}, source_y_{};
+};
+
+enum class CaptureSignal { frame, recoverable_error, recovered, fatal_error };
+
+// A single replaceable latest-frame slot. DXGI work stays on its producer
+// thread; consumers exchange frame-buffer ownership and observe skipped frames.
+class LatestCapture {
+ public:
+  LatestCapture(DxgiCapture& capture, int timeout_ms);
+  ~LatestCapture();
+  LatestCapture(const LatestCapture&)=delete;
+  LatestCapture& operator=(const LatestCapture&)=delete;
+  CaptureSignal next(Frame& frame, std::uint64_t& cursor, std::string& error);
+ private:
+  struct Signal { CaptureSignal kind; std::string error; };
+  void run(std::stop_token stop);
+  void signal(CaptureSignal kind, std::string error={});
+  DxgiCapture& capture_;
+  int timeout_ms_;
+  std::mutex mutex_;
+  std::condition_variable ready_;
+  Frame latest_;
+  std::chrono::steady_clock::time_point latest_ready_{};
+  std::uint64_t generation_{};
+  bool available_{}, stopped_{};
+  std::deque<Signal> signals_;
+  std::jthread worker_;
 };
 }

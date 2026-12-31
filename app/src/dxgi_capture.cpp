@@ -1,8 +1,10 @@
 #include "dxgi_capture.hpp"
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <sstream>
 #include <stdexcept>
+#include <utility>
 namespace mrzh {
 namespace {
 std::string utf8(const wchar_t* text){const int size=WideCharToMultiByte(CP_UTF8,0,text,-1,nullptr,0,nullptr,nullptr);if(size<=1)return {};std::string result(static_cast<size_t>(size),'\0');WideCharToMultiByte(CP_UTF8,0,text,-1,result.data(),size,nullptr,nullptr);result.pop_back();return result;}
@@ -41,18 +43,111 @@ bool DxgiCapture::recover(std::string& error) noexcept{try{initialize();error.cl
 CaptureResult DxgiCapture::grab(Frame& frame,int timeout_ms,std::string& error){
   error.clear();if(!duplication_) {error="DXGI duplication is not initialized";return CaptureResult::recoverable_error;}
   DXGI_OUTDUPL_FRAME_INFO info{}; Microsoft::WRL::ComPtr<IDXGIResource> resource;
+  const auto acquire_start=std::chrono::steady_clock::now();
   const HRESULT acquired=duplication_->AcquireNextFrame(timeout_ms,&info,&resource);
+  frame.acquire_ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-acquire_start).count();
   if(acquired==DXGI_ERROR_WAIT_TIMEOUT)return CaptureResult::timeout;
   if(acquired==DXGI_ERROR_ACCESS_LOST||acquired==DXGI_ERROR_DEVICE_REMOVED||acquired==DXGI_ERROR_DEVICE_RESET||acquired==DXGI_ERROR_SESSION_DISCONNECTED){error="recoverable AcquireNextFrame failure: "+std::to_string(static_cast<unsigned long>(acquired));return CaptureResult::recoverable_error;}
   if(FAILED(acquired)){error="AcquireNextFrame failed: "+std::to_string(static_cast<unsigned long>(acquired));return CaptureResult::fatal_error;}
   Microsoft::WRL::ComPtr<ID3D11Texture2D> desktop;
   if(FAILED(resource.As(&desktop))){duplication_->ReleaseFrame();error="desktop resource conversion failed";return CaptureResult::recoverable_error;}
   D3D11_BOX box{static_cast<UINT>(source_x_),static_cast<UINT>(source_y_),0,static_cast<UINT>(source_x_+width_),static_cast<UINT>(source_y_+height_),1};
+  const auto copy_start=std::chrono::steady_clock::now();
   context_->CopySubresourceRegion(staging_.Get(),0,0,0,0,desktop.Get(),0,&box);
+  frame.copy_submit_ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-copy_start).count();
   D3D11_MAPPED_SUBRESOURCE mapped{};
+  const auto map_start=std::chrono::steady_clock::now();
   if(FAILED(context_->Map(staging_.Get(),0,D3D11_MAP_READ,0,&mapped))){duplication_->ReleaseFrame();error="staging texture map failed";return CaptureResult::recoverable_error;}
+  frame.map_wait_ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-map_start).count();
   frame.width=width_; frame.height=height_; frame.bgra.resize(static_cast<size_t>(width_)*height_*4);
+  const auto row_copy_start=std::chrono::steady_clock::now();
   for(int row=0;row<height_;++row) std::memcpy(frame.bgra.data()+static_cast<size_t>(row)*width_*4,static_cast<const std::uint8_t*>(mapped.pData)+static_cast<size_t>(row)*mapped.RowPitch,static_cast<size_t>(width_)*4);
-  context_->Unmap(staging_.Get(),0);duplication_->ReleaseFrame();return CaptureResult::frame;
+  frame.row_copy_ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-row_copy_start).count();
+  context_->Unmap(staging_.Get(),0);duplication_->ReleaseFrame();
+  frame.accumulated=info.AccumulatedFrames;
+  frame.capture_sequence=0;frame.capture_skipped=0;frame.capture_timeouts=0;
+  LARGE_INTEGER ticks{},frequency{};
+  frame.present_age_ms=-1;
+  if(info.LastPresentTime.QuadPart && QueryPerformanceCounter(&ticks) && QueryPerformanceFrequency(&frequency))
+    frame.present_age_ms=1000.0*(ticks.QuadPart-info.LastPresentTime.QuadPart)/frequency.QuadPart;
+  return CaptureResult::frame;
+}
+
+LatestCapture::LatestCapture(DxgiCapture& capture,int timeout_ms)
+    :capture_(capture),timeout_ms_(timeout_ms),worker_([this](std::stop_token stop){run(stop);}){}
+
+LatestCapture::~LatestCapture(){
+  worker_.request_stop();
+  ready_.notify_all();
+  if(worker_.joinable())worker_.join();
+}
+
+void LatestCapture::signal(CaptureSignal kind,std::string error){
+  {
+    std::lock_guard lock(mutex_);
+    signals_.push_back({kind,std::move(error)});
+    if(kind==CaptureSignal::recoverable_error)available_=false;
+    if(kind==CaptureSignal::fatal_error)stopped_=true;
+  }
+  ready_.notify_all();
+}
+
+void LatestCapture::run(std::stop_token stop){
+  Frame captured;unsigned timeouts=0;
+  while(!stop.stop_requested()){
+    std::string error;
+    const auto result=capture_.grab(captured,timeout_ms_,error);
+    if(result==CaptureResult::timeout){++timeouts;continue;}
+    if(result==CaptureResult::frame){
+      captured.capture_timeouts=timeouts;timeouts=0;
+      {
+        std::lock_guard lock(mutex_);
+        std::swap(latest_,captured);
+        latest_.capture_sequence=++generation_;
+        latest_ready_=std::chrono::steady_clock::now();
+        available_=true;
+      }
+      ready_.notify_one();
+      continue;
+    }
+    if(result==CaptureResult::fatal_error){signal(CaptureSignal::fatal_error,std::move(error));break;}
+    signal(CaptureSignal::recoverable_error,error);
+    while(!stop.stop_requested()){
+      std::this_thread::sleep_for(std::chrono::milliseconds(250));
+      if(stop.stop_requested())break;
+      std::string recovery_error;
+      if(capture_.recover(recovery_error)){
+        signal(CaptureSignal::recovered);
+        break;
+      }
+      signal(CaptureSignal::recoverable_error,std::move(recovery_error));
+    }
+  }
+  {
+    std::lock_guard lock(mutex_);
+    stopped_=true;
+  }
+  ready_.notify_all();
+}
+
+CaptureSignal LatestCapture::next(Frame& frame,std::uint64_t& cursor,std::string& error){
+  std::unique_lock lock(mutex_);
+  ready_.wait(lock,[this,&cursor]{return !signals_.empty()||(available_&&generation_>cursor)||stopped_;});
+  if(!signals_.empty()){
+    auto event=std::move(signals_.front());signals_.pop_front();error=std::move(event.error);return event.kind;
+  }
+  if(available_&&generation_>cursor){
+    std::swap(frame,latest_);
+    const auto sequence=generation_;
+    const auto captured_at=latest_ready_;
+    frame.capture_skipped=sequence-cursor-1;
+    cursor=sequence;
+    if(frame.present_age_ms>=0)frame.present_age_ms+=std::chrono::duration<double,std::milli>(
+        std::chrono::steady_clock::now()-captured_at).count();
+    error.clear();
+    return CaptureSignal::frame;
+  }
+  error="capture worker stopped";
+  return CaptureSignal::fatal_error;
 }
 }

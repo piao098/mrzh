@@ -37,9 +37,9 @@ PreviewWindow::PreviewWindow(int width,int height,int window_x,int window_y,cons
   ema_enable_=CreateWindowW(L"BUTTON",L"启用 EMA 平滑（降低抖动）",WS_CHILD|WS_VISIBLE|BS_AUTOCHECKBOX,panel_x,y,305,28,window_,reinterpret_cast<HMENU>(static_cast<INT_PTR>(kEmaEnable)),GetModuleHandleW(nullptr),nullptr);SendMessageW(ema_enable_,BM_SETCHECK,initial.ema_enabled?BST_CHECKED:BST_UNCHECKED,0);y+=32;
   CreateWindowW(L"STATIC",L"Aimmy 移动路径",WS_CHILD|WS_VISIBLE,panel_x,y,130,22,window_,nullptr,GetModuleHandleW(nullptr),nullptr);
   path_combo_=CreateWindowW(WC_COMBOBOXW,L"",WS_CHILD|WS_VISIBLE|CBS_DROPDOWNLIST,panel_x+140,y-3,165,150,window_,reinterpret_cast<HMENU>(static_cast<INT_PTR>(kPathCombo)),GetModuleHandleW(nullptr),nullptr);
-  for(const wchar_t* label:{L"三次贝塞尔曲线",L"指数（原版）",L"线性",L"噪声曲线",L"分轴减速"})
+  for(const wchar_t* label:{L"三次贝塞尔曲线",L"指数（原版）",L"线性",L"噪声曲线",L"分轴减速",L"分轴延迟补偿"})
     SendMessageW(path_combo_,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label));
-  SendMessageW(path_combo_,CB_SETCURSEL,std::clamp(initial.movement_path,0,static_cast<int>(AimmyPath::axis_exponential)),0);y+=42;
+  SendMessageW(path_combo_,CB_SETCURSEL,std::clamp(initial.movement_path,0,static_cast<int>(AimmyPath::feedback)),0);y+=42;
   CreateWindowW(L"STATIC",paired_?L"红蓝骷髅配对":L"目标优先级",WS_CHILD|WS_VISIBLE,panel_x,y,130,22,window_,nullptr,GetModuleHandleW(nullptr),nullptr);
   class_combo_=CreateWindowW(WC_COMBOBOXW,L"",WS_CHILD|WS_VISIBLE|CBS_DROPDOWNLIST,panel_x+140,y-3,165,120,window_,reinterpret_cast<HMENU>(static_cast<INT_PTR>(kClassCombo)),GetModuleHandleW(nullptr),nullptr);
   SendMessageW(class_combo_,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(L"头部"));SendMessageW(class_combo_,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(L"身体"));SendMessageW(class_combo_,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(L"最近目标"));SendMessageW(class_combo_,CB_SETCURSEL,initial.preferred_class<0?2:initial.preferred_class,0);y+=42;
@@ -72,13 +72,13 @@ void PreviewWindow::set_hotkey_status(bool enabled,const std::wstring& name,bool
 void PreviewWindow::set_output_status(const std::wstring& text,bool warning){output_warning_=warning;SetWindowTextW(output_status_,text.c_str());InvalidateRect(output_status_,nullptr,TRUE);}
 void PreviewWindow::set_overlay_available(bool available,const std::wstring& reason){EnableWindow(overlay_enable_,available?TRUE:FALSE);if(!available){SendMessageW(overlay_enable_,BM_SETCHECK,BST_UNCHECKED,0);const std::wstring text=reason.empty()?L"游戏画面悬浮识别框（不可用）":L"悬浮识别框不可用："+reason;SetWindowTextW(overlay_enable_,text.c_str());}}
 void PreviewWindow::update_labels(){const PanelSettings s=settings();EnableWindow(exponential_min_speed_,s.movement_path==static_cast<int>(AimmyPath::exponential));const std::array<std::wstring,11> labels{value_text(paired_?L"红骷髅匹配阈值":L"识别置信度",s.confidence,2),value_text(paired_?L"蓝骷髅匹配阈值":L"重复框合并阈值",s.iou,2),value_text(L"Aimmy 灵敏度（低=快）",s.aimmy_sensitivity,2),value_text(L"Aimmy 随机抖动",s.mouse_jitter,0),value_text(L"EMA 平滑强度（高=快）",s.ema_smoothing,2),value_text(L"指数边缘倍率",s.exponential_edge_boost,1),value_text(L"原版指数最低速度",s.exponential_min_speed,1),value_text(L"垂直（Y）速度倍率",s.y_rate_multiplier,2),value_text(L"单帧最大速度",s.max_speed,0),value_text(L"运动预测噪声",s.process_noise,0),value_text(L"检测测量噪声",s.measurement_noise,0)};for(int i=0;i<11;++i)SetWindowTextW(GetDlgItem(window_,kFirstSlider+100+i),labels[i].c_str());}
-void PreviewWindow::update(const Frame& frame,const std::vector<Detection>& detections,const std::optional<Detection>& target,const std::optional<std::array<float,2>>& predicted,float cx,float cy,double inference_ms,const std::string& provider){frame_=frame;detections_=detections;target_=target;predicted_=predicted;control_x_=cx;control_y_=cy;inference_ms_=inference_ms;provider_=provider;InvalidateRect(window_,nullptr,FALSE);}
+void PreviewWindow::update(const Frame& frame,const std::vector<Detection>& detections,const std::optional<Detection>& target,const std::optional<std::array<float,2>>& predicted,float cx,float cy,double inference_ms,const std::string& provider){frame_=&frame;detections_=detections;target_=target;predicted_=predicted;control_x_=cx;control_y_=cy;inference_ms_=inference_ms;provider_=provider;InvalidateRect(window_,nullptr,FALSE);}
 void PreviewWindow::paint(HDC dc){
   RECT area{0,0,preview_width_,preview_height_};FillRect(frame_dc_,&area,static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
-  if(!frame_.bgra.empty()){
-    BITMAPV4HEADER bitmap{};bitmap.bV4Size=sizeof(bitmap);bitmap.bV4Width=frame_.width;bitmap.bV4Height=-frame_.height;bitmap.bV4Planes=1;bitmap.bV4BitCount=32;bitmap.bV4V4Compression=BI_BITFIELDS;bitmap.bV4RedMask=0x00FF0000;bitmap.bV4GreenMask=0x0000FF00;bitmap.bV4BlueMask=0x000000FF;bitmap.bV4AlphaMask=0xFF000000;bitmap.bV4CSType=LCS_sRGB;
-    StretchDIBits(frame_dc_,0,0,preview_width_,preview_height_,0,0,frame_.width,frame_.height,frame_.bgra.data(),reinterpret_cast<BITMAPINFO*>(&bitmap),DIB_RGB_COLORS,SRCCOPY);
-    const float sx=static_cast<float>(preview_width_)/frame_.width,sy=static_cast<float>(preview_height_)/frame_.height;
+  if(frame_&&!frame_->bgra.empty()){
+    BITMAPV4HEADER bitmap{};bitmap.bV4Size=sizeof(bitmap);bitmap.bV4Width=frame_->width;bitmap.bV4Height=-frame_->height;bitmap.bV4Planes=1;bitmap.bV4BitCount=32;bitmap.bV4V4Compression=BI_BITFIELDS;bitmap.bV4RedMask=0x00FF0000;bitmap.bV4GreenMask=0x0000FF00;bitmap.bV4BlueMask=0x000000FF;bitmap.bV4AlphaMask=0xFF000000;bitmap.bV4CSType=LCS_sRGB;
+    StretchDIBits(frame_dc_,0,0,preview_width_,preview_height_,0,0,frame_->width,frame_->height,frame_->bgra.data(),reinterpret_cast<BITMAPINFO*>(&bitmap),DIB_RGB_COLORS,SRCCOPY);
+    const float sx=static_cast<float>(preview_width_)/frame_->width,sy=static_cast<float>(preview_height_)/frame_->height;
     SetBkMode(frame_dc_,TRANSPARENT);auto old_brush=SelectObject(frame_dc_,GetStockObject(HOLLOW_BRUSH));
     for(const auto& item:detections_){
       if(item.badges){draw_pair(frame_dc_,item,sx,sy);continue;}

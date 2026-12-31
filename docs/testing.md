@@ -1,5 +1,20 @@
 # Testing
 
+## Delay-compensated control — 2026-12-31
+
+The feedback branch was tested against the 20:09:55–20:19:55 section of `runs/trace/2026-12-31-20-03-06.817154_7160` (3,197 consecutive sent-control steps). The old controller used `axis_exponential`, sensitivity 0.80, EMA 0.40 and edge boost 9.9. The candidate uses the `feedback` path, sensitivity 0.55, EMA 0.70, edge boost 2.4, and the measured 40 ms full-effect / 20 ms fade compensation. Offline control replay uses the observed trajectory and a plant impulse fit from the same trace; it is a counterfactual stability check, not a live accuracy claim.
+
+| Counterfactual metric | Old control | Feedback candidate |
+|---|---:|---:|
+| Mean simulated absolute error, X / Y | 38.91 / 39.92 px | 36.51 / 36.17 px |
+| P95 simulated absolute error, X / Y | 128.43 / 125.54 px | 127.77 / 120.24 px |
+| Simulated frames over 20 px | 799 | 739 |
+| Command direction reversals | 105 | 54 |
+
+The candidate reduces repeated control and large-error occupancy in this fitted replay. State sign-crossings increased in the fitted model, so the result is evidence for a supervised live test, not proof of final lock quality. The replay and fitted plant are in `runs/feedback/search.py`, `runs/feedback/search.json` and `runs/feedback/plant_sim.json`.
+
+Native checks after the change: `mrzh_core_tests.exe` passed, including pending-credit decay and no-estimated-reversal assertions; `scripts/check_pair.py build_feedback/pair_replay.exe` passed; the C++ build and a two-frame native headless launch completed in the first build before later rebuilds. An interactive game run is still required to validate real lock stability.
+
 ## Native red template search — 2026-12-31
 
 Compare `cad9bb2`'s OpenCV search with the AVX-VNNI path on an i7-13650HX, Windows Release, OpenCV 4.14.0. Both processes used the same `build/pair_replay.exe --context` with separate matcher roots, eight blank warmups each and alternating order per 64-frame group. BGRA crop (780,220) 1000×1000 from 2560×1440, display height 1440, focus 392, thresholds .79/.64. Measure `PairDetector::infer` on fixed baseline positives, excluding capture, decode, cropping, IPC, lock selection and input.
@@ -17,6 +32,26 @@ Separate Dec 31 search-only comparison on identical proposals (50,888 total): pe
 `scripts/test_all.ps1`: six Python tests, Python smoke, build, timer, core, pixel routines, native red search (constant, five scales, edges and tie fallback) and simulated pair checks passed. Overlay test stopped the suite twice at `app/tests/test_overlay.cpp:36` (`WS_EX_TOPMOST`); reproduced separately with the previous `mrzh-five` build. Cause unresolved. Ran both remaining `mrzh_live.exe` headless checks separately (normal and `--test-capture-recovery`); both completed two frames with input and aim disabled.
 
 Local evidence in the original workspace `runs/peaks/`: `compare.py`, `native.py`, `summary.py`, `search.csv`, `active.csv`, `clip.csv`, `summary.json`, `checks.log`, `retry.log`, `headless.log`, `recovery.log`. Frame selection and cache generator: `runs/local/index.txt`, `runs/local/cache.py`. For an OpenCV reference with the same native build, set `_native_peaks = None` in a separate checkout.
+
+Desktop installation: the original `MRZH.lnk` launches `MRZH.exe` and `scripts/run_cpp.ps1`. Installed the matcher from `b67d760` in this workspace, retaining the live capture and trace code. The launcher script rebuilt `build_diag` and completed five headless frames with output off (trace `2026-12-31-19-00-01.894732_8512`, zero lost records or write errors). `scripts/check_pair.py build_diag/pair_replay.exe` passed including native red peaks. This smoke test does not measure interactive latency.
+
+## Full recording — 2026-12-31 13.10.29.01
+
+`lifeafter 2026.12.31 - 13.10.29.01.mp4`, 2560×1440, ~60 fps. Decoded 0–20009 inclusive, checked EOF and contiguous frame IDs. Same crop, thresholds, focus and `infer` timing scope as below. Both arms used `build_diag/pair_replay.exe --context` with simulated output, alternating first arm every 64 crops. The two Python matcher files matched Git blobs at `97a9ace` (reference) and `cad9bb2` (optimized). After an interruption at 17664, the preceding 136 frames had no pairs; rechecked the last 64 native outputs on restart, excluded overlap. No outliers removed.
+
+| Frames | n | Ref mean ms | New mean ms | Ref P95 | New P95 | New P99 | New max |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Fixed reference positives | 3588 | 7.575 | 4.505 | 12.995 | 7.489 | 9.864 | 22.725 |
+| Single pair | 3489 | 7.514 | 4.468 | 12.813 | 7.360 | 9.781 | 22.725 |
+| Multiple pairs | 99 | 9.734 | 5.805 | 14.834 | 8.686 | 9.890 | 11.224 |
+| No pairs | 16422 | 5.114 | 2.700 | 11.085 | 5.943 | 8.464 | 79.594 |
+| All | 20010 | 5.556 | 3.024 | 11.523 | 6.338 | 8.802 | 79.594 |
+
+Positive mean down 40.54% (reference-first groups 41.09%, optimized-first 40.00%). 2573/3588 below 5 ms; >10 ms dropped from 559 to 32, >20 ms from 18 to 1. Both arms returned 3687 pairs; no differences in native count, selected point or simulated displacement. No accuracy labels or live latency measurement.
+
+Of complete 10 s bins with ≥60 positives, 03:40–03:50 and 03:50–04:00 were fastest/slowest (128/176 positives, 3.327/6.247 ms). Separate Python profiling: red 2.252/2.785 ms, blue 0.881/1.076 ms, 12.11/15.91 red patches per positive. All 304 positive frames matched on complete point tuples and stage counts. An optimized-only native repeat (13184–14399, batch 64) gave 2.914/3.685 ms on those bins. All six original >20 ms frames took 2.856–4.331 ms on repeat. Cause of transient spikes unknown; retain primary measurements.
+
+Local evidence: `runs/dec31/` — `replay.py` (after sourcing `scripts/runtime_env.ps1`, reference cwd `runs/five/control`), `frames.csv`, `stats.py`, `summary.json`, `stages.py`, `stages.csv`, `repeat.csv`.
 
 ## Detector replay — 2026-12-31
 
@@ -37,10 +72,20 @@ Reproduce in PowerShell at the project root after `scripts/build_cpp.ps1 -BuildD
 
 Local evidence `runs/five/`: `ref_{main,other}.csv`, `stream_{main,other}.csv` (grouped); `before_{main,other}.csv`, `edge_{main,other}.csv` (interleaved); `summary.json`. `scripts/check_pair.py` passed against the rebuilt launcher target `build_diag/pair_replay.exe`, including 7 reductions, 115 odd diameters and synthetic pair/focus cases. No real input or desktop control.
 
+## Trace and single-pass replay
+
+- `lifeafter 2026.12.30 - 14.58.33.03.mp4`, frames 1800–3902 inclusive, BGR crop x=780 y=220 size=1000, screen height=1440, focus=392, thresholds .79/.64. All 2103 pair lists including coordinates, diameters and scores matched the prior two-pass results. Separate runs: detector median/p95 5.165/10.548 → 4.226/8.919 ms. Outcomes: 453 paired, 211 paired but outside focus, 647 blue search not accepted, 30 red candidates outside search bounds, 762 no red candidates. These are pipeline outcomes, not labeled misses. Local logs: `runs/near/before_trace.csv`, `after_trace.csv`.
+- Same crop, independently rerunning `detect_pairs` at focus 392/480/640/800/1000 yielded 453/552/638/655/669 frames with pairs, including 0/2/7/9/11 multi-pair frames. No previously positive frame became empty. No ID or correctness labels. Evidence: `runs/near/trace_focus.csv`.
+- `scripts/test_all.ps1` passed, including synthetic replay, overlay, DXGI recovery, and simulated out-of-order trace (frame 2 replaced, 1 sent, 3 failed with code 5). `Timeline.cmd` joined all three by ID. `scripts/run_cpp.ps1 --headless --frames 120` ran the launcher build with real output disabled. DXGI accumulated=8 at startup, 1 for the next 119 frames. Estimated presentation-to-decision median/p95 4.79/6.15 ms on this desktop, no in-game latency claim. Both traces: zero telemetry losses or write errors.
+
 ## Native paired detector
 
 - Historical, superseded capture-margin trial: on the same 1440p recording, seven 120-frame intervals (840 frames) were replayed with a 1000×1000 effective focus plus outer margins. It reported 516 paired frames versus 209 for the 640 focus. That was not the requested final capture geometry; the implementation below now uses a total 1000×1000 capture.
 - Current 1000×1000 capture check: `scripts/check_pair.py` replayed the same seven intervals (840 frames). The legacy centered 640 crop produced 229 paired frames and 209 locked frames; the centered 1000 crop with a 392×392 focus square produced 310 paired frames and 289 locked frames. Median/p95 matcher time was 7.30/16.85 ms for 640 and 4.84/17.09 ms for 1000 in this run. A synthetic near-edge pair 190 px from center was recovered by the 1000 crop while the 640 crop clipped its blue icon; all four synthetic focus-boundary cases were rejected. CSVs: `runs/near/capture1000_focus392_r3.csv` and `_wide.csv`. These are replay counts and timing samples, not labeled accuracy or in-game results.
+
+- Latest recording `lifeafter 2026.12.30 - 14.58.33.03.mp4` (2560×1440, 10,137 frames): strict matching found 432 paired frames in the 2,103-frame 30.16–65.35 s interval; partial-red recovery with size-consistent blue confirmation found 453. This is +21 frames, or +1.0 percentage point of the interval, not recall: target-visible frames were not independently labeled. The saved frame crop at 36.2 s now pairs (red 352,233; blue 787,226) and projects torso (575,418). Exact-video replay in the same interval returned no frame with multiple pairs. Frames with badges clipped by the capture remain misses. The requested 80% is not established until visible targets are labeled and false pairs reviewed.
+
+- Selection uses 2D screen distance: acquisition/reacquisition chooses the preferred-class point nearest the capture center; an active lock follows the same-class point nearest its previous position within the configured radius, then reacquires after three missed frames. Pair mode defaults to body-class torso points. Existing native core tests exercise center acquisition and lock continuity; selection code was not changed here.
 
 - `scripts/test_all.ps1` passed: 6 Python tests, CUDA smoke, native core and timer, synthetic native pair replay, overlay order/exclusion/focus, two-frame headless DXGI and forced capture recovery. An earlier stale native core object crashed on nonempty results. CMake now explicitly tracks application headers across native translation units; rebuilt `build` and `build_diag` and checked the same synthetic nonempty sequence in both. The earlier overlay failure below did not reproduce after rebuild.
 - `scripts/run_cpp.ps1 --frames 1 --headless --test-capture-recovery`: `skull_pair`, NVIDIA RTX 4060 Laptop GPU, display 2560×1440, capture origin (780,220), 1000×1000, focus 392×392, both input and aim disabled. Previous INI separately exercised `role-f5819fe2.onnx`, CUDA, 480×480. No interactive input/game test.
@@ -209,3 +254,17 @@ The native control panel uses standard Win32 controls. Headless regression tests
 
 - Copied the candidate to `models/mrzh-candidate.onnx` with SHA-256 `4FA958C831E7E9041E4028E04854A83467884BAE8C1B197C437AD2C11E4B9ED0`, matching the training artifact. `models/mrzh-fix.onnx` remains available for rollback. Only `[model] path` changed in the current runtime configuration.
 - `scripts/test_all.ps1` passed: five Python unit tests, Python CUDA screen inference, native core tests, C++ CUDA two-frame headless inference, and forced DXGI recovery. Native startup reported the candidate model path, `CUDAExecutionProvider`, `output_enabled=false`, `aim_enabled=false`, and `input=disabled_headless`. No real mouse input was sent. Interactive game accuracy remains to be tested by the user.
+
+## Latency instrumentation and BGRA local conversion (2026-12-31)
+
+- `PairDetector` now passes the DXGI BGRA buffer directly to the embedded Python matcher. A first attempt to pass non-contiguous BGR channel views directly into OpenCV preserved detections but was substantially slower on sample images; it was replaced with contiguous conversion of only the red candidate area and each local blue-search area.
+- `frames.csv` now records DXGI `acquire_ms`, `copy_submit_ms`, `map_wait_ms`, and `row_copy_ms`, plus paired detector `red_ms` and `blue_ms`. Existing `present_age_ms`, frame IDs, request IDs, and output event timestamps remain available for endpoint correlation.
+- On 24 files from `data/skull_pair_samples` (12 `hit_*.jpg` and 12 `frame_*.jpg`), three repeated calls per image (72 total), Python `detect_pairs` produced exactly identical pair positions and scores before and after the local conversion change. Full-frame conversion reference mean/p50/p95 were 12.836/12.127/23.528 ms; local conversion mean/p50/p95 were 11.982/10.998/23.974 ms. This supports a mean improvement on that sample, not an end-to-end or P95 improvement.
+- Release build in the separate `build_latency` directory passed. Six Python unit tests passed; native core tests passed; `scripts/check_pair.py build_latency/pair_replay.exe` passed synthetic pairing, missing-blue, reacquire, out-of-frame, and 1000px margin cases. Overlay tests passed on rerun after one initial ordering assertion failure.
+- A 600-frame native headless trace on the local desktop, with no game target, no preview/overlay, aim off and output disabled, had 600 records, `lost_records=0`, `write_error=0`. Present-to-decision mean/p50/p95/p99/max was 3.487/3.322/5.634/7.835/19.558 ms. Stage mean/p95 was: present age 0.452/2.462 ms, grab 2.543/5.809 ms, acquire 1.493/4.751 ms, map wait 0.503/0.654 ms, row copy 0.498/0.741 ms, detector 1.786/3.082 ms. No red candidate appeared in this trace, and it contains no mouse-send samples; it does not verify the interactive end-to-end target.
+- Preview refresh now keeps a pointer to the main-loop frame instead of copying its 4 MB BGRA buffer. Release build passed after this change. Six Python unit tests, pair replay, native core checks and timer checks passed. Overlay check failed twice at its existing topmost-order assertion (`test_overlay.cpp:36`); because this is an interactive window-order check and predates the preview change, the overlay result remains unverified in this session.
+- `scripts/timeline.py` now prints count, mean, P50/P95/P99, max and number above 20 ms for correlated `sent` events. Percentiles use linear interpolation on sorted samples; failed or dropped requests are counted by status but excluded from latency statistics.
+- Interactive capture now runs on a producer thread with one replaceable latest-frame slot. A 60-frame desktop exercise intentionally delayed consumption by 30 ms per frame: runs before buffer ownership exchange replaced 132–216 captures. After the exchange, a 60-frame run replaced 258 captures and measured presentation-age mean/P95 6.28/10.80 ms under the intentional delay. All frames had the configured 1000×1000 shape. This verifies latest-only replacement and frame-age accounting on the current desktop, with no game target or mouse-send events.
+- `--test-latest-capture` is included in `scripts/test_all.ps1`; ordinary headless inference remains synchronous. A new Release build, 60-frame latest-capture exercise, 120-frame synchronous headless smoke, pair replay, and native core checks passed after the capture-thread integration.
+- After replacing the consumer's second full-frame copy with ownership exchange across the producer, latest slot and consumer buffers, a 600-frame latest pipeline run measured present-to-decision mean/P95 4.78/7.68 ms, detector mean/P95 2.24/3.87 ms, and 27 replaced frames. A same-desktop 600-frame synchronous trace measured present-to-decision 4.48/6.83 ms and detector 2.26/4.00 ms. Without game targets, the paths are close and synchronous was slightly faster; the asynchronous path remains unproven for the heavier target-detection case.
+- A fresh 180-frame headless smoke passed with aim off, output disabled, preview/overlay disabled, and no real input. It is not evidence for the requested interactive mean/P95 target.

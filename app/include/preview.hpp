@@ -48,7 +48,7 @@ class PreviewWindow {
   float lock_radius_{200.0F};
   bool single_target_lock_{true};
   bool paired_{};
-  Frame frame_; std::vector<Detection> detections_; std::optional<Detection> target_; std::optional<std::array<float,2>> predicted_;
+  const Frame* frame_{}; std::vector<Detection> detections_; std::optional<Detection> target_; std::optional<std::array<float,2>> predicted_;
   float control_x_{},control_y_{}; double inference_ms_{}; std::string provider_;
   bool open_{true},save_request_{false},reset_request_{false},bind_request_{false},aim_enabled_{false},binding_{false},output_warning_{false};
   std::wstring close_reason_;

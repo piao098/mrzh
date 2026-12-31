@@ -20,12 +20,12 @@ float iou(const Detection& a, const Detection& b);
 std::vector<Detection> nms(std::vector<Detection> detections, float threshold);
 std::optional<Detection> select_target(const std::vector<Detection>& detections, float center_x, float center_y, int preferred_class);
 
-enum class AimmyPath { cubic_bezier=0,exponential=1,linear=2,perlin_noise=3,axis_exponential=4 };
+enum class AimmyPath { cubic_bezier=0,exponential=1,linear=2,perlin_noise=3,axis_exponential=4,feedback=5 };
 
 class AimmyPointerMotion {
  public:
   AimmyPointerMotion(AimmyPath path=AimmyPath::cubic_bezier,float sensitivity=0.80F,bool ema_enabled=false,float ema_smoothing=0.50F,float exponential_edge_boost=8.0F,float exponential_min_speed=2.0F);
-  std::array<int,2> step(float target_x,float target_y,float observed_x,float observed_y,float dt,int jitter_x=0,int jitter_y=0);
+  std::array<int,2> step(float target_x,float target_y,float observed_x,float observed_y,float dt,int jitter_x=0,int jitter_y=0,std::array<float,2> unseen={});
   void configure(AimmyPath path,float sensitivity,bool ema_enabled,float ema_smoothing,float exponential_edge_boost=8.0F,float exponential_min_speed=2.0F);
   void reset();
  private:
