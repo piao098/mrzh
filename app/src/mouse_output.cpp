@@ -43,22 +43,27 @@ void MouseOutput::discard_pending(MouseEventStatus reason){
   pending_.reset();
 }
 void MouseOutput::configure(float scale,float max_step){scale_=std::clamp(scale,0.0F,2.0F);max_step_=std::clamp(max_step,1.0F,600.0F);}
-MouseMoveResult MouseOutput::move(float x,float y,std::uint64_t frame_id,std::uint64_t* sequence){
+MouseMoveResult MouseOutput::move(float x,float y,std::uint64_t frame_id,std::uint64_t* sequence,
+                                  std::optional<SentMotion::Budget> budget){
   if(sequence)*sequence=0;
-  const auto delta=motion_.step(x,y,scale_,max_step_);if(delta[0]==0&&delta[1]==0)return MouseMoveResult::idle;
+  const auto delta=motion_.step(x,y,scale_,max_step_);
+  const bool idle=delta[0]==0&&delta[1]==0;
+  if(idle&&!budget)return MouseMoveResult::idle;
   {
     std::scoped_lock lock(mutex_);last_requested_=delta;
     discard_pending(MouseEventStatus::replaced);
-    pending_=PendingMove{delta,++next_sequence_,frame_id,std::chrono::steady_clock::now()};
+    if(idle)return MouseMoveResult::idle;
+    pending_=PendingMove{delta,++next_sequence_,frame_id,std::chrono::steady_clock::now(),budget};
     if(sequence)*sequence=pending_->sequence;
     ++queued_count_;
   }
   work_ready_.notify_one();return MouseMoveResult::queued;
 }
-void MouseOutput::reset(){
+void MouseOutput::reset(bool keep_sent_history){
   motion_.reset();std::unique_lock lock(mutex_);
   discard_pending(MouseEventStatus::reset_dropped);last_requested_={};
-  send_finished_.wait(lock,[this]{return !in_flight_;});last_sent_={};sent_motion_.reset();
+  send_finished_.wait(lock,[this]{return !in_flight_;});last_sent_={};
+  if(!keep_sent_history)sent_motion_.reset();
 }
 SentMotion::XY MouseOutput::unseen(SentMotion::Time ready) const {
   std::scoped_lock lock(mutex_);
@@ -70,12 +75,19 @@ void MouseOutput::run(std::stop_token stop){
   SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_ABOVE_NORMAL);
   while(true){
     PendingMove move{};
+    SentMotion::Counts delta{};
     {
       std::unique_lock lock(mutex_);work_ready_.wait(lock,[this,&stop]{return stop.stop_requested()||pending_.has_value();});
       if(stop.stop_requested()){discard_pending(MouseEventStatus::shutdown_dropped);break;}
+      // Recheck after the previous send completes, even for an older decision.
+      delta=pending_->budget ? sent_motion_.limit(*pending_->budget,pending_->delta) : pending_->delta;
+      if(!delta[0]&&!delta[1]){
+        discard_pending(MouseEventStatus::limited);
+        last_sent_={};
+        continue;
+      }
       move=*pending_;pending_.reset();in_flight_=true;
     }
-    const auto& delta=move.delta;
     const WindowTarget target=resolve_target_();unsigned int sent_count=0;std::uint32_t error=ERROR_SUCCESS;
     std::chrono::steady_clock::time_point send_at{};
     if(!target.handle||target.width<=0||target.height<=0)error=ERROR_NOT_FOUND;

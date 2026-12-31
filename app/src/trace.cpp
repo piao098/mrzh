@@ -115,6 +115,7 @@ void Trace::write(const MouseOutputEvent& e){
     case MouseEventStatus::replaced:status="replaced";break;
     case MouseEventStatus::reset_dropped:status="reset";break;
     case MouseEventStatus::shutdown_dropped:status="shutdown";break;
+    case MouseEventStatus::limited:status="limited";break;
   }
   moves_<<e.frame_id<<','<<e.sequence<<','<<local(called?e.send_at:e.completed_at)<<','<<ms(e.requested_at)<<',';
   if(called)moves_<<ms(e.send_at);

@@ -20,7 +20,8 @@ float iou(const Detection& a, const Detection& b);
 std::vector<Detection> nms(std::vector<Detection> detections, float threshold);
 std::optional<Detection> select_target(const std::vector<Detection>& detections, float center_x, float center_y, int preferred_class);
 
-enum class AimmyPath { cubic_bezier=0,exponential=1,linear=2,perlin_noise=3,axis_exponential=4,feedback=5 };
+enum class AimmyPath { cubic_bezier=0,exponential=1,linear=2,perlin_noise=3,axis_exponential=4,feedback=5,budget=6 };
+constexpr bool uses_feedback(AimmyPath path){return path==AimmyPath::feedback||path==AimmyPath::budget;}
 
 class AimmyPointerMotion {
  public:

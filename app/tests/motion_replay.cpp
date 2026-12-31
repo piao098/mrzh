@@ -3,6 +3,7 @@
 #include "core.hpp"
 #include "feedback.hpp"
 #include <iostream>
+#include <string_view>
 #include <vector>
 
 using namespace mrzh;
@@ -30,8 +31,54 @@ struct Trial {
   }
 };
 
-int main(){
+// Apply the change in camera travel relative to logged sends, reanchoring
+// at each new target segment. No screen capture, mouse or window APIs.
+struct Response {
+  double center,width,gain;
+  double travel(double age) const {
+    return gain*std::clamp((age-center)/width+.5,0.,1.);
+  }
+};
+struct Difference {double sent; XY counts;};
+static int closed_loop(){
+  std::array<Response,2> model{};
+  for(auto& m:model)if(!(std::cin>>m.center>>m.width>>m.gain)||m.width<=0)return 1;
+  int mode;
+  float sensitivity,boost,smoothing;
+  if(!(std::cin>>mode>>sensitivity>>boost>>smoothing))return 1;
+  const auto path=static_cast<AimmyPath>(mode);
+  AimmyPointerMotion controller(path,sensitivity,true,smoothing,boost,2.f);
+  RelativeMotionAccumulator output;
+  SentMotion history;
+  std::vector<Difference> changes;
+  double ready,sent,dt,x,y;
+  int active,armed;
+  XY logged;
+  while(std::cin>>active>>armed>>ready>>sent>>dt>>x>>y>>logged[0]>>logged[1]){
+    if(!active){
+      controller.reset();output.reset();changes.clear();
+      if(!armed||path!=AimmyPath::budget)history.reset();
+      std::cout<<"0 0 0 0 0\n";
+      continue;
+    }
+    for(const auto& d:changes){
+      x+=model[0].travel(ready-d.sent)*d.counts[0];
+      y+=model[1].travel(ready-d.sent)*d.counts[1];
+    }
+    const SentMotion::XY e{float(x),float(y)};
+    const auto raw=controller.step(e[0],e[1],e[0],e[1],float(dt*.001),0,0,history.unseen(tick(ready)));
+    const auto requested=output.step(float(raw[0]),raw[1]*.74f,1,200);
+    const auto result=path==AimmyPath::budget?history.limit({tick(ready),e},requested):requested;
+    if(result[0]||result[1])history.record(tick(sent),result);
+    if(logged!=result)changes.push_back({sent,{logged[0]-result[0],logged[1]-result[1]}});
+    std::cout<<x<<' '<<y<<' '<<result[0]<<' '<<result[1]<<' '<<(requested!=result)<<'\n';
+  }
+  return std::cin.eof()?0:1;
+}
+
+int main(int argc,char** argv){
   std::ios::sync_with_stdio(false);std::cin.tie(nullptr);
+  if(argc==2&&std::string_view(argv[1])=="--closed")return closed_loop();
   float sensitivity,boost,smoothing;
   if(!(std::cin>>sensitivity>>boost>>smoothing))return 1;
   std::vector<Trial> trials;

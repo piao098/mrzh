@@ -15,6 +15,8 @@ class SentMotion {
   static constexpr float y_effect_per_input = .65f;
   using Time = std::chrono::steady_clock::time_point;
   using XY = std::array<float,2>;
+  using Counts = std::array<int,2>;
+  struct Budget { Time ready; XY error; };
 
   void record(Time sent, std::array<int,2> delta) {
     history_[next_] = {sent,delta};
@@ -23,7 +25,7 @@ class SentMotion {
   }
   void reset() { count_=next_=0; }
 
-  XY unseen(Time ready) const {
+  XY unseen(Time ready, XY direction={}) const {
     XY pending{};
     for (size_t i=0;i<count_;++i) {
       const auto& event=history_[(next_+history_.size()-1-i)%history_.size()];
@@ -32,10 +34,35 @@ class SentMotion {
       // Full credit for the measured response delay, then retire smoothly.
       // A send after capture but before this decision also gets full credit.
       const float fraction=std::clamp((full_effect_ms+fade_effect_ms-age)/fade_effect_ms,0.f,1.f);
-      pending[0]+=event.delta[0]*x_effect_per_input*fraction;
-      pending[1]+=event.delta[1]*y_effect_per_input*fraction;
+      for (int a=0;a<2;++a) {
+        if (direction[a]*event.delta[a]<0) continue;
+        pending[a]+=event.delta[a]*(a==0?x_effect_per_input:y_effect_per_input)*fraction;
+      }
     }
     return pending;
+  }
+
+  // Final cap in input counts. Keep opposite sends from refunding a burst.
+  // The controller already applied residual correction: intersect its request
+  // with available room, don't subtract the same credit from that request.
+  Counts limit(Budget budget, Counts request) const {
+    constexpr float share=.50f;
+    const auto used=unseen(budget.ready,budget.error);
+    const auto opposite=unseen(budget.ready,{-budget.error[0],-budget.error[1]});
+    for(int a=0;a<2;++a){
+      // Ignore only a tiny counterstep while the opposite move is still
+      // arriving. A sustained small offset can be corrected after it expires.
+      if(std::abs(budget.error[a])<=4.f && opposite[a]!=0.f){
+        request[a]=0;
+        continue;
+      }
+      const float effect=a==0?x_effect_per_input:y_effect_per_input;
+      const float allowance=std::max(effect,share*std::abs(budget.error[a]));
+      const float room=std::max(0.f,allowance-std::abs(used[a]));
+      const int cap=static_cast<int>(std::floor(room/effect+1e-5f));
+      request[a]=request[a]*budget.error[a]>0 ? std::clamp(request[a],-cap,cap) : 0;
+    }
+    return request;
   }
 
   static float residual(float error,float pending) {

@@ -1,6 +1,8 @@
 .venv/
 .deps/
 build/
+/build_feedback/
+/build_diag/
 __pycache__/
 *.pyc
 runs/

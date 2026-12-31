@@ -13,6 +13,7 @@ def load(folder):
     return np.array(data)
 
 def fit(a):
+    models=[]
     gap=a[:,10]-a[:,9];good=(a[:,8]==1)&np.isfinite(gap)&(a[:,6]==1)
     t=np.nonzero(good[1:] & good[:-1] & (abs(np.diff(gap))<=8))[0]+1
     t=t[t>14];ix=t[:,None]-np.arange(1,15)
@@ -28,6 +29,8 @@ def fit(a):
                     w=1/np.maximum(10,abs(dy-pred*k)); k=(pred*dy*w).sum()/max(1e-5,(pred*pred*w).sum())
                 results.append((np.mean(abs(dy-pred*k)),center,width,k))
         print('axis',axis,len(t),np.mean(abs(dy)),np.round(sorted(results)[:4],3))
+        models.append(min(results)[1:])
+    return models
 if __name__=='__main__':
     for name in ('2026-12-31-20*','2026-12-31-02*'):
         p=next(Path('runs/trace').glob(name));a=load(p);print(p,len(a),np.unique(a[a[:,20]>0,11:18],axis=0)[:4]);fit(a[a[:,0]<80874] if '20-03' in p.name else a)

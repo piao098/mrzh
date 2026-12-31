@@ -28,7 +28,47 @@ int main(){
     assert(mrzh::SentMotion::residual(100,40)==60);
     assert(mrzh::SentMotion::residual(20,40)==0);
     assert(mrzh::SentMotion::residual(-20,40)==-20);
+    assert(pending.limit({t0,{-3,0}},{-1,0})[0]==0);
+    assert(pending.limit({t0+std::chrono::milliseconds(60),{-3,0}},{-1,0})[0]==-1);
     std::cout<<"feedback compensation passed: pending credit decays and never reverses\n";
+  }
+  {
+    using Motion=mrzh::SentMotion;
+    std::promise<void> busy,release;
+    auto gate=release.get_future();
+    std::vector<mrzh::MouseOutputEvent> events;
+    mrzh::MouseOutput out([]{return mrzh::WindowTarget{1,800,600};},
+      [](auto){return true;},[&](int x,int){
+        if(x==-80){busy.set_value();gate.wait();}
+        return x==30?0U:1U;
+      },[&](const auto& e){events.push_back(e);});
+    out.configure(1,200);
+    const auto ready=std::chrono::steady_clock::now();
+    auto issue=[&](int x,int y,float error){
+      out.move(x,y,0,nullptr,Motion::Budget{ready,{error,130}});
+    };
+    auto drain=[&]{
+      for(int n=0;n<500&&out.snapshot().pending;++n)std::this_thread::sleep_for(std::chrono::milliseconds(2));
+      assert(!out.snapshot().pending);
+    };
+    issue(-80,0,-100);
+    assert(busy.get_future().wait_for(std::chrono::seconds(2))==std::future_status::ready);
+    issue(-90,120,-90);
+    release.set_value();drain();
+    assert(events.size()==2 && events.back().sent[0]==-10 && events.back().sent[1]==100);
+    out.reset(true);
+    issue(-70,0,-80);drain();
+    assert(events.back().status==mrzh::MouseEventStatus::limited);
+    issue(30,0,30);drain();
+    assert(events.back().status==mrzh::MouseEventStatus::rejected);
+    issue(29,0,30);drain();
+    assert(events.back().sent[0]==29);
+    issue(-30,0,-100);drain();
+    assert(events.back().sent[0]==-10);
+    out.reset();
+    issue(-50,0,-100);drain();
+    assert(events.back().sent[0]==-50);
+    std::cout<<"budget passed: in-flight, clipping, loss, rejection, reversal and reset\n";
   }
   {
     // Stall the first fake send while two newer frames arrive.

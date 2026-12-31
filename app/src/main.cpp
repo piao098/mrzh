@@ -23,7 +23,7 @@
 namespace {
 std::wstring wide(const std::string& value){if(value.empty())return {};const int size=MultiByteToWideChar(CP_UTF8,0,value.data(),static_cast<int>(value.size()),nullptr,0);std::wstring result(static_cast<size_t>(size),L'\0');MultiByteToWideChar(CP_UTF8,0,value.data(),static_cast<int>(value.size()),result.data(),size);return result;}
 std::string utf8(const std::wstring& value){if(value.empty())return {};const int size=WideCharToMultiByte(CP_UTF8,0,value.data(),static_cast<int>(value.size()),nullptr,0,nullptr,nullptr);std::string result(static_cast<size_t>(size),'\0');WideCharToMultiByte(CP_UTF8,0,value.data(),static_cast<int>(value.size()),result.data(),size,nullptr,nullptr);return result;}
-constexpr std::array<const char*,6> path_names{"cubic_bezier","exponential","linear","perlin_noise","axis_exponential","feedback"};
+constexpr std::array<const char*,7> path_names{"cubic_bezier","exponential","linear","perlin_noise","axis_exponential","feedback","budget"};
 int movement_path_id(const std::string& value){
  for(int i=0;i<static_cast<int>(path_names.size());++i)if(value==path_names[i])return i;
  return 0;
@@ -194,8 +194,8 @@ int main(int argc,char** argv){
   std::cout<<"provider="<<provider<<" model="<<detector_name<<" output_enabled="<<(preview?"true":"false")<<" aim_enabled=false\n"<<"capture="<<capture.description()<<'\n'<<"overlay="<<(overlay?(overlay->available()?"available_capture_excluded":"unavailable"):"disabled_headless")<<" input="<<input_mode<<'\n';
   runtime_log("started; detector="+provider+"; model="+detector_name+"; input="+input_mode+"; movement_path="+movement_path_name(active.movement_path)+"; "+capture.description());
   auto previous=std::chrono::steady_clock::now(),diagnostic_previous=previous;int frames=0;bool frame_dumped=false;MouseDiagnostic mouse_diagnostic;mouse_diagnostic.reset(mouse_output);if(preview)mouse_diagnostic_log("session started; input="+input_mode+"; output=foreground_sendinput; target="+input_executable);
-  auto panel_refresh_previous=std::chrono::steady_clock::time_point::min();
-  auto visual_refresh_previous=std::chrono::steady_clock::time_point::min();
+  auto panel_refresh_previous=previous-std::chrono::milliseconds(20);
+  auto visual_refresh_previous=previous-std::chrono::milliseconds(33);
   mrzh::Frame frame; // retain the pixel allocation across captures
   std::uint64_t capture_cursor=0;
   unsigned timeouts=0;
@@ -254,10 +254,13 @@ int main(int argc,char** argv){
    // Apply taps and emergency stops observed during inference before output.
    refresh_input();
    auto target=target_lock.select(detections,frame.width*0.5F,frame.height*0.5F,active.preferred_class,active.single_target_lock,active.lock_radius);std::optional<std::array<float,2>> predicted;float control_x=0,control_y=0;
+   const auto path=movement_path(active.movement_path);
+   std::optional<mrzh::SentMotion::Budget> budget;
    if(hotkey.enabled()&&target){
     predicted=tracker.update(target->center_x(),target->center_y(),dt);
     const float error_x=target->center_x()-frame.width*0.5F,error_y=target->center_y()-frame.height*0.5F;
-    if(movement_path(active.movement_path)==mrzh::AimmyPath::feedback)
+    if(path==mrzh::AimmyPath::budget)budget=mrzh::SentMotion::Budget{row.ready,{error_x,error_y}};
+    if(mrzh::uses_feedback(path))
       row.unseen=mouse_output.unseen(row.ready);
     const int jitter=std::clamp(active.mouse_jitter,0,15);
     std::uniform_int_distribution<int> random_jitter(-jitter,jitter);
@@ -269,7 +272,9 @@ int main(int argc,char** argv){
    row.decision=std::chrono::steady_clock::now();
    row.frame=static_cast<std::uint64_t>(frames)+1;
    row.aim=hotkey.enabled();row.armed=output_armed;
-   if(output_armed&&row.aim&&target)move_result=mouse_output.move(control_x,control_y,row.frame,&row.sequence);else mouse_output.reset();
+   if(output_armed&&row.aim&&target)
+    move_result=mouse_output.move(control_x,control_y,row.frame,&row.sequence,budget);
+   else mouse_output.reset(output_armed&&row.aim&&path==mrzh::AimmyPath::budget);
    row.dt_ms=dt*1000.;row.inference_ms=inference_ms;row.timeouts=latest_capture?frame.capture_timeouts:timeouts;timeouts=0;
    row.accumulated=frame.accumulated;row.capture_skipped=frame.capture_skipped;row.present_age_ms=frame.present_age_ms;
    row.acquire_ms=frame.acquire_ms;row.copy_submit_ms=frame.copy_submit_ms;

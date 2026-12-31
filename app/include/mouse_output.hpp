@@ -13,7 +13,7 @@
 
 namespace mrzh {
 enum class MouseMoveResult { idle,queued };
-enum class MouseEventStatus { sent, rejected, replaced, reset_dropped, shutdown_dropped };
+enum class MouseEventStatus { sent, rejected, replaced, reset_dropped, shutdown_dropped, limited };
 
 struct MouseOutputEvent {
   std::uint64_t sequence{};
@@ -63,13 +63,19 @@ class MouseOutput {
   MouseOutput(const MouseOutput&)=delete;
   MouseOutput& operator=(const MouseOutput&)=delete;
   void configure(float scale,float max_step);
-  MouseMoveResult move(float x,float y,std::uint64_t frame_id=0,std::uint64_t* sequence=nullptr);
-  void reset();
+  MouseMoveResult move(float x,float y,std::uint64_t frame_id=0,std::uint64_t* sequence=nullptr,
+                       std::optional<SentMotion::Budget> budget={});
+  void reset(bool keep_sent_history=false);
   [[nodiscard]] std::array<int,2> last_delta() const;
   [[nodiscard]] MouseOutputSnapshot snapshot() const;
   [[nodiscard]] SentMotion::XY unseen(SentMotion::Time ready) const;
  private:
-  struct PendingMove {std::array<int,2> delta{};std::uint64_t sequence{},frame_id{};std::chrono::steady_clock::time_point requested_at{};};
+  struct PendingMove {
+    std::array<int,2> delta{};
+    std::uint64_t sequence{},frame_id{};
+    std::chrono::steady_clock::time_point requested_at{};
+    std::optional<SentMotion::Budget> budget;
+  };
   void run(std::stop_token stop);
   void discard_pending(MouseEventStatus reason);
   float scale_{0.15F},max_step_{12.0F};

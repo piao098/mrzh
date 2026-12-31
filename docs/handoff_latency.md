@@ -1,12 +1,16 @@
 # 端到端延迟优化接手文档
 
+## 2026-12-31：同向限额实验版
+
+独立工作树 `mrzh-feedback` 的 `MRZH.exe` 默认使用 `budget`（延迟补偿＋同向限额）。桌面入口仍是主工作树版本。实验版可切换到“分轴延迟补偿”做同参数对照。先正常关闭旧实例，单独运行实验版；复测看 `runs/trace` 中相同 frame 和 sequence 的 requested、sent、limited，结合含停顿反向次数、中心误差和过中心次数判断。旧回放样本量已更正，见 `docs/testing.md`。
+
 ## 2026-12-31 19:00: MRZH desktop test
 
 Desktop `MRZH.lnk` now uses the `b67d760` red matcher in this working tree, with the existing latest-frame capture and `runs/trace` logging. Source and module backup: `runs/peaks/pre-live/`. For OpenCV rollback set `_native_peaks = None` in `python_test/skull.py` and restart. See `docs/testing.md` for the replay versus live test distinction.
 
 ## 2026-12-31：本轮检测目标
 
-当前 `codex/feedback` 分支另有一版延迟补偿控制器，默认配置为 `movement_path = feedback`。它只记录成功发送的鼠标事件，按 40 ms 全效和 20 ms 衰减扣除尚未体现在画面上的估计位移；如果估计足以覆盖当前误差则停住，不会主动反向。该版本仍需实战验证，主工作树尚未切换。
+上一版控制器配置为 `movement_path = feedback`。它只记录成功发送的鼠标事件，按 40 ms 全效和 20 ms 衰减扣除尚未体现在画面上的估计位移；如果估计足以覆盖当前误差则停住，不会主动反向。该版本仍需实战验证，主工作树尚未切换。
 
 有配对帧的完整检测均值低于 5 ms，计时为 `PairDetector::infer`。两段录像 745 个固定命中帧：连续回放 6.788 → 4.456 ms，P95 10.581 → 6.394 ms；逐帧交替解码和校验时 4.606 ms，第二段单独 5.028 ms。2,943 帧非计时输出相同。实战运行的端到端指标仍需另测。详见 `docs/testing.md` 与 `runs/five/summary.json`。启动入口仍为 `MRZH.exe`，会在 `build_diag` 构建 `_pair_pixels.pyd`；旧算法基准为 `codex/pair-five` 的 `97a9ace` 中两个 Python 检测文件。
 

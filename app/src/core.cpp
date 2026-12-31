@@ -88,13 +88,13 @@ int AimmyPointerMotion::Axis::step(float command,float error,int jitter,float sm
   const int jitter_limit=static_cast<int>(std::abs(filtered)/2);jitter=std::clamp(jitter,-jitter_limit,jitter_limit);const double adjusted=std::clamp(filtered+current_direction*jitter,0.0,magnitude);const double delta=frames==1?adjusted:magnitude*(1-std::pow(1-adjusted/magnitude,frames));const double output_limit=std::floor(magnitude+0.5);const double desired=std::min(std::min(output_limit,std::max(1.0,150.0*frames)),delta+remainder);const int output=static_cast<int>(desired);remainder=desired-output;return current_direction*output;
 }
 std::array<int,2> AimmyPointerMotion::step(float target_x,float target_y,float observed_x,float observed_y,float dt,int jitter_x,int jitter_y,std::array<float,2> unseen){
-  if(path_==AimmyPath::feedback){
+  if(uses_feedback(path_)){
     target_x=observed_x=SentMotion::residual(observed_x,unseen[0]);
     target_y=observed_y=SentMotion::residual(observed_y,unseen[1]);
   }
   const float frames=has_previous_?std::clamp(60.0F*std::max(0.0F,dt),0.0F,4.0F):1.0F;
   has_previous_=true;
-  const auto curve=path_==AimmyPath::feedback?AimmyPath::axis_exponential:path_;
+  const auto curve=uses_feedback(path_)?AimmyPath::axis_exponential:path_;
   const auto value=command(curve,target_x,target_y,sensitivity_,exponential_edge_boost_,exponential_min_speed_);
   const float smoothing=ema_enabled_?ema_smoothing_:1.0F;
   std::array<int,2> output{x_.step(value[0],observed_x,jitter_x,smoothing,frames),

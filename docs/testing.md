@@ -1,8 +1,25 @@
 # Testing
 
+## 同向限额 — 2026-12-31
+
+在实验工作树运行 `.\.venv\Scripts\python.exe scripts\budget.py ..\mrzh\runs\trace\2026-12-31-20-03-06.817154_7160`。本地结果 `runs/feedback/budget.json` 和各方案逐帧 CSV。70573–91174 帧，20:15:25.210–20:19:29.785，20,602 帧，3,805 个有效控制观测（含 199 次零输出），3,606 次发送，3,197 对连续发送。以 frame 和 sequence 关联；C++ 原版逐帧复现，发送偏差 0 帧。固定观测回放中第 91158–91160 帧水平输入：原版 −119/−99/−109，调参补偿 −108/−62/−47，限额 −108/−62/−26。
+
+闭环模拟：前半段拟合输入到画面位移的线性渐变响应（X/Y 中心 40/42 ms，宽 24 ms，增益 0.840/0.738）。按记录时间把原版和模拟版发送差产生的位移反馈给下一次 C++ 决策；无发送时用决策时间代替。丢目标后重新锚定观测，保持原检测可见性和外部运动。后半段未用于拟合响应，但比较过多个参数，不能当独立盲测。距离为到中心的二维像素距离。反向按任一轴发生变化计帧，含停顿列跨过同一连续跟踪段内的零输出。过中心指任一轴连续观测符号翻转，可能含目标自身移动。
+
+| 方案 | 均值 / P95 px | ≤10 px | 相邻反向 | 含停顿反向 | 过中心 | 两轴绝对输入总量 |
+|---|---:|---:|---:|---:|---:|---:|
+| 桌面原版 | 75.49 / 188.01 | 89 | 123 | 364 | 411 | 94622 |
+| 上次反馈参数 | 71.08 / 184.68 | 168 | 129 | 444 | 519 | 84639 |
+| 本次参数，仅反馈 | 73.61 / 186.51 | 116 | 76 | 375 | 459 | 67164 |
+| 本次参数，反馈＋限额 | 73.57 / 186.62 | 124 | 41 | 355 | 470 | 63595 |
+
+限额版 404 帧裁剪。按相同参数，限额主要减少重复输出，误差变化很小。后半段 1,870 帧原版→限额：均值 82.55→81.75，P95 190.03→190.88，含停顿反向 180→175。仅取原有 3,197 对连续发送的后一帧：均值 75.78→73.20，P95 178.41→177.76。没有交互验证，不能据此认定锁定已经改善。建议对比同参数的 `feedback` 与 `budget`，同步观察过中心和大误差尾部。
+
+`scripts/test_all.ps1` 首轮通过，最终配置通过核心（含阻塞模拟发送、失败、丢目标、换向、重置）、配对和计时器，在 `app/tests/test_overlay.cpp:36` 复现既有 `WS_EX_TOPMOST` 间歇失败。后续两项 120 帧采集和两项 2 帧 headless 单独通过，`scripts/run_cpp.ps1 --headless --frames 2` 也确认使用 `budget`、输入关闭。日志在 `runs/feedback/{checks,suite,smoke,launch}.log`。
+
 ## Delay-compensated control — 2026-12-31
 
-The feedback branch was tested against the 20:09:55–20:19:55 section of `runs/trace/2026-12-31-20-03-06.817154_7160` (3,197 consecutive sent-control steps). The old controller used `axis_exponential`, sensitivity 0.80, EMA 0.40 and edge boost 9.9. The candidate uses the `feedback` path, sensitivity 0.55, EMA 0.70, edge boost 2.4, and the measured 40 ms full-effect / 20 ms fade compensation. Offline control replay uses the observed trajectory and a plant impulse fit from the same trace; it is a counterfactual stability check, not a live accuracy claim.
+Correction: the historical Python search below used only the first 6,000 frames from frame 70573 of `runs/trace/2026-12-31-20-03-06.817154_7160` (981 consecutive sent-control steps, not 3,197). It used an approximate curve without the production Y scaling. Superseded by the native replay above. The old controller used `axis_exponential`, sensitivity 0.80, EMA 0.40 and edge boost 9.9. The candidate uses the `feedback` path, sensitivity 0.55, EMA 0.70, edge boost 2.4, and the measured 40 ms full-effect / 20 ms fade compensation. Offline control replay uses the observed trajectory and a plant impulse fit from the same trace; it is a counterfactual stability check, not a live accuracy claim.
 
 | Counterfactual metric | Old control | Feedback candidate |
 |---|---:|---:|
