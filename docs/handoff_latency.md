@@ -2,6 +2,8 @@
 
 ## 双路速度同步（独立分支 codex/steady）
 
+IMM 已实现为离线实验，桌面仍是 `range1`。`scripts/forecast.py` 可同时对照原始预测和模拟控制，`--turn` 增加显式换向模式；逐帧 `--csv` 记录提前量、各模式权重和双轴计时。直接替换后近距反向增加；后续先用未参与调试的新场次验证，详见 `docs/testing.md`。
+
 当前分距离版：从桌面“稳锁 MRZH”启动，核对 `runs/mrzh.log` 的 `sync_policy=range1`，保留现有标定。`frames.csv` 新增 `far_factor`、`restraint_x/y`（预测与额度收紧程度）、`pursuit_x/y`（持续落后时的追赶权重）；结合 `near_factor`、`closing_x/y` 和实际发送看。用 `scripts/quality.py runs/trace/<场次>` 复核分距离、低速反向、连续贴合和起段追赶；默认参数对应这次标定，换标定后按启动日志传 `--hand X Y 延迟 宽度 --auto X Y 延迟 宽度`。老 `policy.py` 冻结预测，不能评价分距离版。回退控制代码用 `0683492`，标定前控制对照 `c4b17a3`；代码和个人配置分别保留。详见 `docs/testing.md`。
 
 标定后收力版：无需重标。启动日志 `auto` 为镜头实测值，`sync_limit` 为输出收力上限。对照 `frames.csv` 的 `closing_x/y`（接近中心时分轴收力程度）、`lock_state`、`lead_x/y` 和 `moves.csv` 的实际发送量，重点复核新锁、短时反向和持续 ≥150 ms 的偏差。前版 `8fb9ea9` 仅用标定值约束输出。离线回放口径见 `docs/testing.md`。

@@ -30,7 +30,7 @@ def load(folder, last=None):
     return np.array(rows,float)
 
 
-def replay(rows, exe, hand, estimate, scene, retime=False):
+def replay(rows, exe, hand, estimate, scene, retime=False, mode=None, turn=False):
     data=rows[:,:15].copy()
     t=data[:,1]
     counts=data[:,7:9].copy()
@@ -45,10 +45,13 @@ def replay(rows, exe, hand, estimate, scene, retime=False):
         fresh=t-t[starts]<hand[2]+hand[3]/2
         data[fresh,9:11]=rows[fresh,9:11]
     data[:,7:9]=counts*hand[:2]-data[:,9:11]
+    if mode=='--forecast':
+        data[:,7:9]=np.cumsum(rows[:,15:17],axis=0)
     stream=io.StringIO()
     print(*estimate,*scene,file=stream)
     np.savetxt(stream,data,fmt='%.12g')
-    text=subprocess.check_output([str(exe)],input=stream.getvalue(),text=True)
+    command=[str(exe)]+([mode] if mode else [])+(['--turn'] if turn else [])
+    text=subprocess.check_output(command,input=stream.getvalue(),text=True)
     result=np.loadtxt(io.StringIO(text),ndmin=2)
     assert len(result)==len(rows)
     return result

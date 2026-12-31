@@ -1,15 +1,34 @@
 // Offline, one recorded candidate per observation. Unlike --policy this
 // recomputes velocity, lead and pending motion using the production tracker.
 #include "sync.hpp"
+#include "imm.hpp"
 #include <iostream>
+#include <string_view>
 
 using namespace mrzh;
 static SentMotion::Time tick(double ms){
   return SentMotion::Time{}+std::chrono::microseconds(std::llround(ms*1000));
 }
 
-int main(){
+static float blend(const SyncFrame& z,int a,const ImmAxis::Estimate& p){
+  const float original=z.lead[a];
+  const float alternative=float(p.lead)*(1-z.restraint[a])*(1-z.key_cut[a]);
+  // A sign conflict must not create an opposite output. After a turn the
+  // local trend is more useful than the bank's residual velocity.
+  if(original*alternative<0)return 0;
+  const float weight=z.near_factor*float(1-p.weights[0]);
+  if(!original)return 0;
+  return std::lerp(original,alternative,weight);
+}
+
+int main(int argc,char** argv){
   std::ios::sync_with_stdio(false);std::cin.tie(nullptr);
+  const std::string_view mode=argc>1?argv[1]:"";
+  const bool forecast=mode=="--forecast";
+  const bool reversal=argc==3 && std::string_view(argv[2])=="--turn";
+  if((argc>2 && !reversal) || (!mode.empty() && !forecast && mode!="--imm" &&
+      mode!="--blend" && mode!="--assist"))return 1;
+  std::array<ImmAxis,2> model;
   SentMotion::Response estimate,scene;
   for(auto* r:{&estimate,&scene})
     if(!(std::cin>>r->scale[0]>>r->scale[1]>>r->delay_ms>>r->spread_ms))return 1;
@@ -31,9 +50,39 @@ int main(){
     for(int a=0;a<2;++a)error[a]+=before.visible[a]-after.visible[a]-anchor[a];
     SyncFrame z;
     z.hand.visible=hand;z.hand.pending=pending;z.keys.hint=hint;
-    z.automatic=trial.sample(now,estimate);
+    if(!forecast)z.automatic=trial.sample(now,estimate);
     Detection point{error[0],error[1],error[0],error[1],1,1,BadgeCenters{0,0,gap,0}};
     const bool selected=track.update({point},{},1,true,112,now,estimate.delay_ms,z).has_value();
+    if(!mode.empty()){
+      // Forecast input contains recorded cumulative camera motion in hand.
+      // In closed loop use the simulated camera instead.
+      const auto begin=std::chrono::steady_clock::now();
+      ImmAxis::Estimate prediction[2];
+      for(int a=0;a<2;++a)
+        prediction[a]=model[a].update(error[a]+z.hand.visible[a]+z.automatic.visible[a],
+            z.state==SyncFrame::continued?z.age_ms:0,estimate.delay_ms,reversal);
+      const auto elapsed=std::chrono::steady_clock::now()-begin;
+      if(forecast){
+        std::cout<<selected<<' '<<z.lead[0]<<' '<<z.lead[1]<<' '<<prediction[0].lead<<' '<<prediction[1].lead;
+        for(const auto& p:prediction)for(double w:p.weights)std::cout<<' '<<w;
+        std::cout<<' '<<std::chrono::duration<double,std::nano>(elapsed).count()
+                 <<' '<<blend(z,0,prediction[0])<<' '<<blend(z,1,prediction[1])<<'\n';
+        continue;
+      }
+      for(int a=0;a<2;++a){
+        float lead=mode=="--blend"?blend(z,a,prediction[a]):
+                         float(prediction[a].lead)*(1-z.restraint[a])*(1-z.key_cut[a]);
+        if(mode=="--assist"){
+          if(a==0 || z.pursuit[a]<=0 || lead*error[a]<=0 || z.lead[a]*error[a]<0)continue;
+          lead=std::lerp(z.lead[a],lead,z.pursuit[a]);
+        }
+        if(lead==z.lead[a])continue;
+        z.lead[a]=lead;
+        z.velocity[a]=z.lead[a]/estimate.delay_ms;
+        const float requested=error[a]+z.lead[a];
+        z.command[a]=requested*error[a]<0 && std::abs(error[a])>2?0:requested;
+      }
+    }
     SentMotion::Counts move{};
     if(selected){
       const float interval=z.state==SyncFrame::continued?z.age_ms:dt;
