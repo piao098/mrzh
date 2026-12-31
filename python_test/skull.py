@@ -65,10 +65,10 @@ def _corr(patch, region):
 
 def _verify(frame, cx, cy, d):
     """Check the face, independent arcs and a horizontal health/shield strip."""
-    patch = cv2.getRectSubPix(frame, (3*d, d), (cx+d-0.5, cy-0.5))
+    patch = cv2.getRectSubPix(frame[:, :, :3], (3*d, d), (cx+d-0.5, cy-0.5))
     patch = cv2.resize(patch, (78, 26), interpolation=cv2.INTER_AREA)
     icon = patch[:, :26]
-    b, g, r = cv2.split(icon)
+    b, g, r = cv2.split(icon[:, :, :3])
     red = cv2.subtract(r, cv2.max(b, g))
     strip = patch[7:16, 29:]
     color = (cv2.inRange(strip, (0, 58, 147), (94, 160, 255)) |
@@ -102,8 +102,8 @@ def detect(frame: np.ndarray, threshold: float = 0.79) -> list[Badge]:
     height, width = frame.shape[:2]
     if min(width, height) < 24:
         return []
-    small = cv2.resize(frame, (width//2, height//2), interpolation=cv2.INTER_AREA)
-    b, g, r = cv2.split(small)
+    small = cv2.resize(frame[:, :, :3], (width//2, height//2), interpolation=cv2.INTER_AREA)
+    b, g, r = cv2.split(small[:, :, :3])
     red = cv2.subtract(r, cv2.max(b, g))
     mask = cv2.bitwise_and(cv2.inRange(red, 55, 190), cv2.inRange(r, 128, 255))
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)

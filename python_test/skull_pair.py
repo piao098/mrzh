@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -46,21 +47,24 @@ class BadgePair:
         return y if 0 <= y < self.image_height else None
 
 
-def _best_blue(frame: np.ndarray, red: Badge) -> tuple[int, int, int, float] | None:
+def _best_blue(frame: np.ndarray, red: Badge, *, min_gap_ratio: float = 2.53,
+               max_gap_ratio: float = 3.13) -> tuple[int, int, int, float] | None:
     """Match the symmetric skull in two navy contrast maps, inside a narrow strip."""
     height, width = frame.shape[:2]
     d = red.diameter
     x0 = max(0, red.x + int(1.85*d))
-    x1 = min(width, red.x + round(3.8*d))
+    x1 = min(width, red.x + round((max_gap_ratio + .65)*d))
     pad = round(.7*d) + 2
     y0, y1 = max(0, red.y-pad), min(height, red.y+pad+1)
     region = frame[y0:y1, x0:x1]
     if region.size == 0:
         return None
-    b, g, r = cv2.split(region)
+    if region.shape[2] == 4:
+        region = cv2.cvtColor(region, cv2.COLOR_BGRA2BGR)
+    b, g, r = cv2.split(region[:, :, :3])
     # Limit the impact of the much brighter blue damage text and shield.
     contrast = np.minimum(cv2.subtract(b, g), 30)
-    navy = cv2.bitwise_and(contrast, cv2.inRange(region, (25, 0, 0), (140, 96, 90)))
+    navy = cv2.bitwise_and(contrast, cv2.inRange(region[:, :, :3], (25, 0, 0), (140, 96, 90)))
     channels = (navy, contrast)
     step = 3 if d >= 135 else (2 if d >= 100 else 1)
     if step > 1:
@@ -79,8 +83,8 @@ def _best_blue(frame: np.ndarray, red: Badge) -> tuple[int, int, int, float] | N
         radius = size//2
         # Restrict valid *centers* before looking for peaks. A better match
         # outside this row must not suppress the correct one inside the row.
-        left = max(0, red.x+round(2.54*d)-x0-radius)
-        right = min(region.shape[1]-size, red.x+round(3.13*d)-x0-radius)
+        left = max(0, red.x+round(min_gap_ratio*d)-x0-radius)
+        right = min(region.shape[1]-size, red.x+round(max_gap_ratio*d)-x0-radius)
         top = max(0, red.y-tol-y0-radius)
         bottom = min(region.shape[0]-size, red.y+tol-y0-radius)
         if right < left or bottom < top:
@@ -100,14 +104,14 @@ def _best_blue(frame: np.ndarray, red: Badge) -> tuple[int, int, int, float] | N
             py = max(top, min(bottom, (top//step+v)*step))
             cx, cy = x0+px+radius, y0+py+radius
             gap = cx-red.x
-            if not 2.53*size <= gap <= 3.14*size:
+            if not (min_gap_ratio-.01)*size <= gap <= (max_gap_ratio + .01)*size:
                 continue
             quality = score - .25*abs(gap/d-2.82) - abs(cy-red.y)/d
             if quality <= rank:
                 continue
-            sampled = region[py:py+size, px:px+size]
+            sampled = region[py:py+size, px:px+size, :3]
             face = cv2.resize(sampled, (26, 26), interpolation=cv2.INTER_AREA)
-            blue, green, red_value, _ = cv2.mean(face, mask=_face)
+            blue, green, red_value = cv2.mean(face[:, :, :3], mask=_face)[:3]
             if blue < max(green, red_value)+9:
                 continue
             rank = quality
@@ -122,7 +126,7 @@ def _best_blue(frame: np.ndarray, red: Badge) -> tuple[int, int, int, float] | N
         response = cv2.matchTemplate(patch, cv2.resize(_pattern, (size,size)), cv2.TM_CCOEFF_NORMED)
         _, score, _, (u,v) = cv2.minMaxLoc(response)
         cx, cy = x0+left+u+size//2, y0+top+v+size//2
-        if not 2.53*size <= cx-red.x <= 3.14*size:
+        if not (min_gap_ratio-.01)*size <= cx-red.x <= (max_gap_ratio + .01)*size:
             return None
         return cx, cy, size, round(score,4)
     return best
@@ -130,7 +134,7 @@ def _best_blue(frame: np.ndarray, red: Badge) -> tuple[int, int, int, float] | N
 
 def detect_pairs(frame: np.ndarray, red_threshold: float = .79,
                  blue_threshold: float = .64, *, screen_height: int | None = None,
-                 focus_size: int | None = None) -> list[BadgePair]:
+                 focus_size: int | None = None, stats: dict | None = None) -> list[BadgePair]:
     """Return BGR frame-local pairs. Pass the original display height for crops."""
     if screen_height is None:
         screen_height = frame.shape[0]
@@ -148,16 +152,37 @@ def detect_pairs(frame: np.ndarray, red_threshold: float = .79,
         # Keep its verification patch, including the optional health strip.
         pad = 2*round(64*screen_height/1440)
         red_area = frame[:bottom+pad, :right+pad]
+        if red_area.shape[2] == 4:
+            red_area = cv2.cvtColor(red_area, cv2.COLOR_BGRA2BGR)
     candidates = []
-    for red in detect_red(red_area, red_threshold):
+    # detect_red deduplicates in descending score order. A weaker result can
+    # never suppress a strict hit, so one scan covers both previous passes.
+    floor = max(.48, red_threshold - .29) if red_threshold >= .70 else red_threshold
+    red_started = time.perf_counter()
+    hits = detect_red(red_area, floor)
+    red_ms = (time.perf_counter() - red_started) * 1000.0
+    red_candidates = [r for r in hits if r.score >= red_threshold] or hits
+    searches = matches = outside = 0
+    blue_started = time.perf_counter()
+    for red in red_candidates:
         if red.x >= right or red.y >= bottom:
             continue
-        blue = _best_blue(frame, red)
-        if blue and blue[3] >= blue_threshold:
+        relaxed_red = red.score < red_threshold
+        searches += 1
+        blue = _best_blue(frame, red,
+                          min_gap_ratio=2.35 if relaxed_red else 2.53,
+                          max_gap_ratio=3.80 if relaxed_red else 3.13)
+        blue_floor = max(.54, blue_threshold - .10) if relaxed_red else blue_threshold
+        size_ratio = (blue[2] / red.diameter) if blue else 0.0
+        if (blue and blue[3] >= blue_floor and
+                (not relaxed_red or
+                 (red.score >= .49 and .78 <= size_ratio <= 1.22))):
+            matches += 1
             pair = BadgePair(red, *blue, height, screen_height)
             if focus_size is not None:
                 y = pair.torso_y
                 if y is None or not (left <= pair.torso_x < right and top <= y < bottom):
+                    outside += 1
                     continue
             candidates.append(pair)
 
@@ -170,18 +195,30 @@ def detect_pairs(frame: np.ndarray, red_threshold: float = .79,
         )
         if not duplicate:
             accepted.append(pair)
+    blue_ms = (time.perf_counter() - blue_started) * 1000.0
+    if stats is not None:
+        stats.update(red_candidates=len(red_candidates), blue_searches=searches,
+                     blue_matches=matches, outside_focus=outside,
+                     red_ms=red_ms, blue_ms=blue_ms)
     return sorted(accepted, key=lambda item: (item.bar_y, item.torso_x))
 
 
-def live_points(buffer, width, height, screen_height, red_threshold, blue_threshold, focus_size=None):
+def live_trace(buffer, width, height, screen_height, red_threshold, blue_threshold, focus_size=None):
     """Synchronous native bridge. Never retain the DXGI buffer past this call."""
     pixels = np.frombuffer(buffer, dtype=np.uint8).reshape(height, width, 4)
-    bgr = cv2.cvtColor(pixels, cv2.COLOR_BGRA2BGR)
-    hits = detect_pairs(bgr, red_threshold, blue_threshold, screen_height=screen_height,
-                        focus_size=focus_size)
-    return [(pair.torso_x, y, min(pair.red.score, pair.blue_score),
-             pair.red.x, pair.red.y, pair.blue_x, pair.blue_y)
+    stats = {}
+    hits = detect_pairs(pixels, red_threshold, blue_threshold, screen_height=screen_height,
+                        focus_size=focus_size, stats=stats)
+    points = [(pair.torso_x, y, min(pair.red.score, pair.blue_score),
+             pair.red.x, pair.red.y, pair.blue_x, pair.blue_y,
+             pair.red.score, pair.blue_score, pair.red.diameter, pair.blue_diameter)
             for pair in hits if (y := pair.torso_y) is not None]
+    return (points, stats['red_candidates'], stats['blue_searches'],
+            stats['blue_matches'], stats['outside_focus'], stats['red_ms'], stats['blue_ms'])
+
+
+def live_points(*args, **kwargs):
+    return [point[:7] for point in live_trace(*args, **kwargs)[0]]
 
 
 def _annotate(frame: np.ndarray, pairs: list[BadgePair]) -> np.ndarray:
