@@ -1,5 +1,9 @@
 # 端到端延迟优化接手文档
 
+## 2026-12-31：近点纠偏实验
+
+`mrzh-fine\MRZH.exe` 默认“近点纠偏＋同向限额”（`fine`，日志 path=7，Y=1.00）。回退用 `mrzh-feedback\MRZH.exe`，或切回“延迟补偿＋同向限额”并恢复 Y=0.74。分开运行，勿同时开启。用新 `runs/trace` 复查持续跟踪 300 ms 以上且 accumulated>0 的样本：Y 绝对误差、中心半径 20 px 内占比、过中心和含停顿换向。此前只有日志回放及无输入测试，见 `docs/testing.md`。
+
 ## 2026-12-31：同向限额实验版
 
 独立工作树 `mrzh-feedback` 的 `MRZH.exe` 默认使用 `budget`（延迟补偿＋同向限额）。桌面入口仍是主工作树版本。实验版可切换到“分轴延迟补偿”做同参数对照。先正常关闭旧实例，单独运行实验版；复测看 `runs/trace` 中相同 frame 和 sequence 的 requested、sent、limited，结合含停顿反向次数、中心误差和过中心次数判断。旧回放样本量已更正，见 `docs/testing.md`。

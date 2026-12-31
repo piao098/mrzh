@@ -1,15 +1,15 @@
 from pathlib import Path
 import csv, numpy as np
 
-def load(folder):
+def load(folder, end_frame=None):
     with (folder/'moves.csv').open() as f:
         sent={(r['frame'],r['sequence']):r for r in csv.DictReader(f) if r['status']=='sent'}
     data=[]
     with (folder/'frames.csv').open() as f:
         for r in csv.DictReader(f):
-            if folder.name.startswith('2026-12-31-20') and int(r['frame'])>91174: break
+            if end_frame is not None and int(r['frame'])>end_frame: break
             m=sent.get((r['frame'],r['sequence']),{})
-            data.append([float(r[k] or 'nan') for k in ('frame','ready_ms','decision_ms','dt_ms','error_x','error_y','aim','armed','detections','red_x','blue_x','path','sensitivity','smoothing','boost','y_scale','cap','jitter')]+[float(m.get(k,0)) for k in ('sent_x','sent_y','send_ms')])
+            data.append([float(r[k] or 'nan') for k in ('frame','ready_ms','decision_ms','dt_ms','error_x','error_y','aim','armed','detections','red_x','blue_x','path','sensitivity','smoothing','boost','y_scale','cap','jitter')]+[float(m.get(k,0)) for k in ('sent_x','sent_y','send_ms')]+[float(r['accumulated'])])
     return np.array(data)
 
 def fit(a):

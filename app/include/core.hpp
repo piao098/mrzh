@@ -20,22 +20,31 @@ float iou(const Detection& a, const Detection& b);
 std::vector<Detection> nms(std::vector<Detection> detections, float threshold);
 std::optional<Detection> select_target(const std::vector<Detection>& detections, float center_x, float center_y, int preferred_class);
 
-enum class AimmyPath { cubic_bezier=0,exponential=1,linear=2,perlin_noise=3,axis_exponential=4,feedback=5,budget=6 };
-constexpr bool uses_feedback(AimmyPath path){return path==AimmyPath::feedback||path==AimmyPath::budget;}
+enum class AimmyPath { cubic_bezier=0,exponential=1,linear=2,perlin_noise=3,axis_exponential=4,feedback=5,budget=6,fine=7 };
+constexpr bool uses_budget(AimmyPath path){return path==AimmyPath::budget||path==AimmyPath::fine;}
+constexpr bool uses_feedback(AimmyPath path){return path==AimmyPath::feedback||uses_budget(path);}
 
 class AimmyPointerMotion {
  public:
   AimmyPointerMotion(AimmyPath path=AimmyPath::cubic_bezier,float sensitivity=0.80F,bool ema_enabled=false,float ema_smoothing=0.50F,float exponential_edge_boost=8.0F,float exponential_min_speed=2.0F);
-  std::array<int,2> step(float target_x,float target_y,float observed_x,float observed_y,float dt,int jitter_x=0,int jitter_y=0,std::array<float,2> unseen={});
+  std::array<int,2> step(float target_x,float target_y,float observed_x,float observed_y,float dt,int jitter_x=0,int jitter_y=0,std::array<float,2> unseen={},float fine_y_scale=1.f);
+  std::array<float,2> output(float x,float y,float dt,int jitter_x,int jitter_y,std::array<float,2> unseen,float y_scale);
   void configure(AimmyPath path,float sensitivity,bool ema_enabled,float ema_smoothing,float exponential_edge_boost=8.0F,float exponential_min_speed=2.0F);
   void reset();
  private:
   struct Axis {
-    int step(float command,float error,int jitter,float smoothing,float frames);
+    int step(float command,float error,int jitter,float smoothing,float frames,double gain=1.);
     void reset(){filtered=0;remainder=0;direction=0;}
     double filtered{},remainder{};
     int direction{};
   };
+  struct Turn {
+    int sign{};
+    float elapsed{};
+    double weight(float error,float dt);
+  };
+  Turn turn_x_,turn_y_;
+  float cadence_{};
   static std::array<float,2> command(AimmyPath path,float x,float y,float sensitivity,float exponential_edge_boost,float exponential_min_speed);
   AimmyPath path_;
   float sensitivity_,ema_smoothing_,exponential_edge_boost_,exponential_min_speed_;

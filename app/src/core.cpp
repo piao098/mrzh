@@ -82,21 +82,79 @@ std::array<float,2> AimmyPointerMotion::command(AimmyPath path,float x,float y,f
   if(path==AimmyPath::perlin_noise){const double base_x=x*progress,base_y=y*progress,noise_x=noise(progress*0.5,0)*20,noise_y=noise(progress*0.5,100)*20;double perpendicular_x=-y,perpendicular_y=x;const double length=std::hypot(perpendicular_x,perpendicular_y);if(length>0){perpendicular_x/=length;perpendicular_y/=length;}return {static_cast<float>(base_x+perpendicular_x*noise_x+noise_y*0.3),static_cast<float>(base_y+perpendicular_y*noise_x+noise_y*0.3)};}
   const double factor=progress*progress*(3.0-2.0*progress);return {static_cast<float>(x*factor),static_cast<float>(y*factor)};
 }
-int AimmyPointerMotion::Axis::step(float command,float error,int jitter,float smoothing,float frames){
+int AimmyPointerMotion::Axis::step(float command,float error,int jitter,float smoothing,float frames,double gain){
   const int current_direction=(error>0)-(error<0);if(std::abs(error)<=0.5F){reset();return 0;}const double magnitude=std::abs(static_cast<double>(error));if(current_direction!=direction){reset();direction=current_direction;}if(frames==0)return 0;
   const double speed=std::clamp(static_cast<double>(command)*current_direction,0.0,magnitude);if(filtered==0||speed==0||smoothing>=1)filtered=speed;else filtered+=(1-std::pow(1-std::clamp(static_cast<double>(smoothing),0.0,1.0),frames))*(speed-filtered);
-  const int jitter_limit=static_cast<int>(std::abs(filtered)/2);jitter=std::clamp(jitter,-jitter_limit,jitter_limit);const double adjusted=std::clamp(filtered+current_direction*jitter,0.0,magnitude);const double delta=frames==1?adjusted:magnitude*(1-std::pow(1-adjusted/magnitude,frames));const double output_limit=std::floor(magnitude+0.5);const double desired=std::min(std::min(output_limit,std::max(1.0,150.0*frames)),delta+remainder);const int output=static_cast<int>(desired);remainder=desired-output;return current_direction*output;
+  const int jitter_limit=static_cast<int>(std::abs(filtered)/2);
+  jitter=std::clamp(jitter,-jitter_limit,jitter_limit);
+  const double adjusted=std::clamp(filtered+current_direction*jitter,0.0,magnitude);
+  const double delta=frames==1?adjusted:magnitude*(1-std::pow(1-adjusted/magnitude,frames));
+  const double ceiling=std::min(std::floor(magnitude+.5),std::max(1.,150.*frames));
+  const double desired=std::min(ceiling,gain*delta+remainder);
+  const int output=static_cast<int>(desired);
+  remainder=desired-output;
+  return current_direction*output;
 }
-std::array<int,2> AimmyPointerMotion::step(float target_x,float target_y,float observed_x,float observed_y,float dt,int jitter_x,int jitter_y,std::array<float,2> unseen){
+namespace {
+double blend(double t){t=std::clamp(t,0.,1.);return t*t*(3.-2.*t);}
+}
+double AimmyPointerMotion::Turn::weight(float error,float dt){
+  const int next=(error>0)-(error<0);
+  if(!next)return 0.;
+  // Full authority on acquisition. After a sign change let a persistent
+  // offset recover smoothly; a large displacement bypasses the ramp.
+  constexpr float turn_seconds=.080f;
+  if(next!=sign)elapsed=sign?0.f:turn_seconds;
+  else elapsed=std::min(turn_seconds,elapsed+std::max(dt,0.f));
+  sign=next;
+  return std::max(blend(elapsed/turn_seconds),blend(std::abs(error)/100.));
+}
+std::array<float,2> AimmyPointerMotion::output(float x,float y,float dt,int jitter_x,int jitter_y,
+                                             std::array<float,2> unseen,float y_scale){
+  y_scale=std::clamp(y_scale,.1f,2.f);
+  const auto counts=step(x,y,x,y,dt,jitter_x,jitter_y,unseen,y_scale);
+  return {float(counts[0]),counts[1]*(path_==AimmyPath::fine?1.f:y_scale)};
+}
+std::array<int,2> AimmyPointerMotion::step(float target_x,float target_y,float observed_x,float observed_y,float dt,int jitter_x,int jitter_y,std::array<float,2> unseen,float fine_y_scale){
+  const float x_error=observed_x,y_error=observed_y;
   if(uses_feedback(path_)){
     target_x=observed_x=SentMotion::residual(observed_x,unseen[0]);
     target_y=observed_y=SentMotion::residual(observed_y,unseen[1]);
   }
-  const float frames=has_previous_?std::clamp(60.0F*std::max(0.0F,dt),0.0F,4.0F):1.0F;
+  const bool acquiring=!has_previous_;
+  const float frames=acquiring?1.0F:std::clamp(60.0F*std::max(0.0F,dt),0.0F,4.0F);
   has_previous_=true;
   const auto curve=uses_feedback(path_)?AimmyPath::axis_exponential:path_;
   const auto value=command(curve,target_x,target_y,sensitivity_,exponential_edge_boost_,exponential_min_speed_);
   const float smoothing=ema_enabled_?ema_smoothing_:1.0F;
+  if(path_==AimmyPath::fine){
+    // A small counterstep is less reliable while the previous move is
+    // arriving. A large change can still turn immediately.
+    const auto gain=[&](float error,float credit,double extra){
+      const double d=std::abs(error);
+      const double edge=1.+(exponential_edge_boost_-1.)*blend(d/160.);
+      if(error*credit<0)return edge*blend(d/90.);
+      // Ease out before the sender's 50% limit. At that limit the
+      // outstanding credit equals the residual, not the original error.
+      const double used=std::abs(credit)/std::max(1.,d);
+      return (edge+extra*(1.-blend(d/120.)))*(1.-blend((used-.4)/.6));
+    };
+    // Smooth uneven frame spacing, never position. Do not carry a long
+    // acquisition interval into a new track or move on a zero time step.
+    const float interval=std::clamp(60.f*dt,0.f,1.5f);
+    if(interval>0)cadence_=cadence_==0?interval:cadence_+.25f*(interval-cadence_);
+    // Preserve the original first-step timing for large acquisitions only.
+    const auto timing=[&](float error){
+      if(interval<=0)return 0.f;
+      if(!acquiring)return cadence_;
+      return cadence_+float(blend(std::abs(error)/120.))*(frames-cadence_);
+    };
+    const double gx=gain(observed_x,unseen[0],1.3)*turn_x_.weight(x_error,dt);
+    const double gy=gain(observed_y,unseen[1],2.2)*turn_y_.weight(y_error,dt);
+    // Accumulate fractions in final mouse counts, before integer rounding.
+    return {x_.step(value[0],observed_x,jitter_x,smoothing,timing(observed_x),gx),
+            y_.step(value[1],observed_y,jitter_y,smoothing,timing(observed_y),gy*fine_y_scale)};
+  }
   std::array<int,2> output{x_.step(value[0],observed_x,jitter_x,smoothing,frames),
                            y_.step(value[1],observed_y,jitter_y,smoothing,frames)};
   if(curve==AimmyPath::exponential||curve==AimmyPath::axis_exponential){
@@ -116,7 +174,10 @@ std::array<int,2> AimmyPointerMotion::step(float target_x,float target_y,float o
   }
   return output;
 }
-void AimmyPointerMotion::reset(){has_previous_=false;x_.reset();y_.reset();}
+void AimmyPointerMotion::reset(){
+  has_previous_=false;x_.reset();y_.reset();
+  turn_x_={};turn_y_={};cadence_=0;
+}
 
 std::optional<Detection> TargetLock::select(const std::vector<Detection>& detections,float center_x,float center_y,int preferred_class,bool enabled,float radius,int lost_tolerance){
   if(!enabled){reset();return select_target(detections,center_x,center_y,preferred_class);}

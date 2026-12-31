@@ -1,4 +1,4 @@
-"""Closed-loop comparison for the Dec 31 axis_exponential trace (no actual input)."""
+"""Closed-loop comparison for Dec 31 traces (no actual input)."""
 import argparse
 import io
 import json
@@ -38,16 +38,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('trace', type=Path)
     parser.add_argument('--exe', type=Path, default=Path('build/motion_replay.exe'))
-    parser.add_argument('--out', type=Path, default=Path('runs/feedback'))
+    parser.add_argument('--fine', action='store_true', help='22:14–22:18 budget session')
+    parser.add_argument('--out', type=Path)
     args = parser.parse_args()
-    a = load(args.trace)
-    a = a[(a[:, 0] >= 70573) & (a[:, 0] <= 91174)]
-    if not np.array_equal(a[:, 0], np.arange(70573, 91175)):
-        raise ValueError('Trace needs contiguous frames 70573 to 91174')
+    args.out = args.out or Path('runs/fine' if args.fine else 'runs/feedback')
+    first,last = (9142,45159) if args.fine else (70573,91174)
+    a = load(args.trace, last)
+    a = a[a[:, 0] >= first]
+    if not np.array_equal(a[:, 0], np.arange(first, last+1)):
+        raise ValueError(f'Trace needs contiguous frames {first} to {last}')
     armed = (a[:, 6] == 1) & (a[:, 7] == 1)
     active = armed & np.isfinite(a[:, 4:6]).all(1)
     sent = a[:, 20] > 0
-    if not np.allclose(a[active, 11:18], [4, .8, .4, 9.9, .74, 200, 0]):
+    reference = [6,.68,1,4,.74,200,0] if args.fine else [4,.8,.4,9.9,.74,200,0]
+    if not np.allclose(a[active, 11:18], reference):
         raise ValueError('Reference controller settings do not match')
     split = len(a)//2
     model = fit(a[:split])
@@ -57,22 +61,29 @@ def main():
     args.out.mkdir(parents=True, exist_ok=True)
     masks = {'all_targets': active, 'second_half': active & (np.arange(len(a)) >= split),
              'consecutive_sent': sent & np.r_[False, sent[:-1]]}
+    if args.fine:
+        start = np.maximum.accumulate(np.where(active & ~np.r_[False, active[:-1]],a[:,1],0))
+        masks['tracking'] = active & (a[:,21]>0) & (a[:,1]-start>=300)
+        masks['fresh'] = active & (a[:,21]>0)
     report = dict(trace=args.trace.name, fit_until=int(a[split-1, 0]), model=model,
                   sent=int(sent.sum()), metrics={})
-    for name, params in [('old', '4 .8 9.9 .4'), ('feedback', '5 .55 2.4 .7'),
-                         ('retuned', '5 .68 4 1'), ('budget', '6 .68 4 1')]:
+    profiles = [('old','4 .8 9.9 .4',.74), ('feedback','5 .55 2.4 .7',.74),
+                ('retuned','5 .68 4 1',.74), ('budget','6 .68 4 1',.74)]
+    if args.fine:
+        profiles = [profiles[-1], ('y_only','6 .68 4 1',1.), ('fine','7 .68 4 1',1.)]
+    for name, params, scale in profiles:
         # Verify the reference against logged inputs before applying camera response.
         for closed in (False, True):
             header = ' '.join(f'{c} {w} {g if closed else 0}' for c, w, g in model)
-            data = subprocess.check_output([args.exe, '--closed'], text=True,
+            data = subprocess.check_output([args.exe, '--closed',str(scale)], text=True,
                                            input=f'{header} {params}\n'+inputs.getvalue())
             result = np.loadtxt(io.StringIO(data))
             tag = name if closed else name+'_fixed'
-            if tag == 'old_fixed':
+            if not closed and name == profiles[0][0]:
                 mismatch = (result[:, 2:4] != a[:, 18:20]).any(1)
                 report['baseline_mismatch'] = int(mismatch.sum())
                 if mismatch.any():
-                    raise ValueError('Reference did not reproduce recorded sends')
+                    raise ValueError(f'Original send mismatch at {a[mismatch,0][:10]} ({mismatch.sum()} frames)')
             report['metrics'][tag] = {k: stats(result, mask, active) for k, mask in masks.items()}
             np.savetxt(args.out/(tag+'.csv'), np.c_[a[:, 0], result], delimiter=',',
                        header='frame,x,y,dx,dy,clipped', comments='', fmt='%.8g')

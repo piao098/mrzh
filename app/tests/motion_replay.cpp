@@ -40,7 +40,7 @@ struct Response {
   }
 };
 struct Difference {double sent; XY counts;};
-static int closed_loop(){
+static int closed_loop(float y_scale){
   std::array<Response,2> model{};
   for(auto& m:model)if(!(std::cin>>m.center>>m.width>>m.gain)||m.width<=0)return 1;
   int mode;
@@ -57,7 +57,7 @@ static int closed_loop(){
   while(std::cin>>active>>armed>>ready>>sent>>dt>>x>>y>>logged[0]>>logged[1]){
     if(!active){
       controller.reset();output.reset();changes.clear();
-      if(!armed||path!=AimmyPath::budget)history.reset();
+      if(!armed||!uses_budget(path))history.reset();
       std::cout<<"0 0 0 0 0\n";
       continue;
     }
@@ -66,9 +66,9 @@ static int closed_loop(){
       y+=model[1].travel(ready-d.sent)*d.counts[1];
     }
     const SentMotion::XY e{float(x),float(y)};
-    const auto raw=controller.step(e[0],e[1],e[0],e[1],float(dt*.001),0,0,history.unseen(tick(ready)));
-    const auto requested=output.step(float(raw[0]),raw[1]*.74f,1,200);
-    const auto result=path==AimmyPath::budget?history.limit({tick(ready),e},requested):requested;
+    const auto raw=controller.output(e[0],e[1],float(dt*.001),0,0,history.unseen(tick(ready)),y_scale);
+    const auto requested=output.step(raw[0],raw[1],1,200);
+    const auto result=uses_budget(path)?history.limit({tick(ready),e},requested):requested;
     if(result[0]||result[1])history.record(tick(sent),result);
     if(logged!=result)changes.push_back({sent,{logged[0]-result[0],logged[1]-result[1]}});
     std::cout<<x<<' '<<y<<' '<<result[0]<<' '<<result[1]<<' '<<(requested!=result)<<'\n';
@@ -78,7 +78,7 @@ static int closed_loop(){
 
 int main(int argc,char** argv){
   std::ios::sync_with_stdio(false);std::cin.tie(nullptr);
-  if(argc==2&&std::string_view(argv[1])=="--closed")return closed_loop();
+  if(argc>=2&&std::string_view(argv[1])=="--closed")return closed_loop(argc==3?std::stof(argv[2]):.74f);
   float sensitivity,boost,smoothing;
   if(!(std::cin>>sensitivity>>boost>>smoothing))return 1;
   std::vector<Trial> trials;

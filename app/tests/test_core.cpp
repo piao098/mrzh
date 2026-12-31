@@ -19,6 +19,27 @@
 #include "trace.hpp"
 int main(){
   {
+    using namespace mrzh;
+    AimmyPointerMotion fine(AimmyPath::fine,.68f,true,1.f,4.f,2.f);
+    // No impulses on alternating near-centre observations, including
+    // when uneven frame times would have changed the integer rounding.
+    for(int n=0;n<60;++n){
+      const float y=n%2?2.f:-2.f;
+      assert(fine.output(0,y,n%2?.012f:.003f,0,0,{},1)[1]==0);
+    }
+    // A persistent one-pixel offset must eventually move, even with Y
+    // scaled down. A covered error may not request another step.
+    int corrections=0;
+    for(int n=0;n<24;++n)
+      corrections+=int(fine.output(0,1,.008f,0,0,{},.74f)[1]);
+    assert(corrections>0);
+    assert(fine.output(0,4,.008f,0,0,{0,4},1)[1]==0);
+    assert(fine.output(0,-160,.008f,0,0,{},1)[1]<0);
+    fine.reset();
+    assert(fine.output(0,8,0,0,0,{},1)[1]==0);
+    std::cout<<"fine: sign noise, persistent sub-count motion, delay and fast turn passed\n";
+  }
+  {
     mrzh::SentMotion pending;
     const auto t0=mrzh::SentMotion::Time{};
     pending.record(t0,{100,0});

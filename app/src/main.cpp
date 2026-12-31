@@ -23,7 +23,7 @@
 namespace {
 std::wstring wide(const std::string& value){if(value.empty())return {};const int size=MultiByteToWideChar(CP_UTF8,0,value.data(),static_cast<int>(value.size()),nullptr,0);std::wstring result(static_cast<size_t>(size),L'\0');MultiByteToWideChar(CP_UTF8,0,value.data(),static_cast<int>(value.size()),result.data(),size);return result;}
 std::string utf8(const std::wstring& value){if(value.empty())return {};const int size=WideCharToMultiByte(CP_UTF8,0,value.data(),static_cast<int>(value.size()),nullptr,0,nullptr,nullptr);std::string result(static_cast<size_t>(size),'\0');WideCharToMultiByte(CP_UTF8,0,value.data(),static_cast<int>(value.size()),result.data(),size,nullptr,nullptr);return result;}
-constexpr std::array<const char*,7> path_names{"cubic_bezier","exponential","linear","perlin_noise","axis_exponential","feedback","budget"};
+constexpr std::array<const char*,8> path_names{"cubic_bezier","exponential","linear","perlin_noise","axis_exponential","feedback","budget","fine"};
 int movement_path_id(const std::string& value){
  for(int i=0;i<static_cast<int>(path_names.size());++i)if(value==path_names[i])return i;
  return 0;
@@ -259,14 +259,14 @@ int main(int argc,char** argv){
    if(hotkey.enabled()&&target){
     predicted=tracker.update(target->center_x(),target->center_y(),dt);
     const float error_x=target->center_x()-frame.width*0.5F,error_y=target->center_y()-frame.height*0.5F;
-    if(path==mrzh::AimmyPath::budget)budget=mrzh::SentMotion::Budget{row.ready,{error_x,error_y}};
+    if(mrzh::uses_budget(path))budget=mrzh::SentMotion::Budget{row.ready,{error_x,error_y}};
     if(mrzh::uses_feedback(path))
       row.unseen=mouse_output.unseen(row.ready);
     const int jitter=std::clamp(active.mouse_jitter,0,15);
     std::uniform_int_distribution<int> random_jitter(-jitter,jitter);
-    const auto movement=controller.step(error_x,error_y,error_x,error_y,dt,random_jitter(jitter_rng),random_jitter(jitter_rng),row.unseen);
-    control_x=static_cast<float>(movement[0]);
-    control_y=static_cast<float>(movement[1])*std::clamp(active.y_rate_multiplier,0.1F,2.0F);
+    const auto movement=controller.output(error_x,error_y,dt,random_jitter(jitter_rng),random_jitter(jitter_rng),row.unseen,active.y_rate_multiplier);
+    control_x=movement[0];
+    control_y=movement[1];
    }else if(!target){tracker.reset();controller.reset();}
    const bool output_armed=preview&&preview->output_armed();mrzh::MouseMoveResult move_result=mrzh::MouseMoveResult::idle;
    row.decision=std::chrono::steady_clock::now();
@@ -274,7 +274,7 @@ int main(int argc,char** argv){
    row.aim=hotkey.enabled();row.armed=output_armed;
    if(output_armed&&row.aim&&target)
     move_result=mouse_output.move(control_x,control_y,row.frame,&row.sequence,budget);
-   else mouse_output.reset(output_armed&&row.aim&&path==mrzh::AimmyPath::budget);
+   else mouse_output.reset(output_armed&&row.aim&&mrzh::uses_budget(path));
    row.dt_ms=dt*1000.;row.inference_ms=inference_ms;row.timeouts=latest_capture?frame.capture_timeouts:timeouts;timeouts=0;
    row.accumulated=frame.accumulated;row.capture_skipped=frame.capture_skipped;row.present_age_ms=frame.present_age_ms;
    row.acquire_ms=frame.acquire_ms;row.copy_submit_ms=frame.copy_submit_ms;
