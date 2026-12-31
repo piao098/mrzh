@@ -23,6 +23,7 @@ struct FrameTrace {
   bool aim{},armed{};
   float control_x{},control_y{};
   SentMotion::XY unseen{};
+  SyncFrame sync;
   PanelSettings settings;
 };
 

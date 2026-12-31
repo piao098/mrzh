@@ -68,6 +68,7 @@ class MouseOutput {
   void reset(bool keep_sent_history=false);
   [[nodiscard]] std::array<int,2> last_delta() const;
   [[nodiscard]] MouseOutputSnapshot snapshot() const;
+  [[nodiscard]] SentMotion::Sample sample(SentMotion::Time ready,SentMotion::Response response) const;
   [[nodiscard]] SentMotion::XY unseen(SentMotion::Time ready) const;
  private:
   struct PendingMove {

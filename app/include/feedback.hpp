@@ -5,6 +5,7 @@
 #include <cmath>
 
 namespace mrzh {
+inline constexpr unsigned long mouse_signature=0x4D525A48UL;
 // Model send -> next observable motion in crop pixels, not network RTT.
 // All timestamps are on the same steady clock. The sender owns synchronization.
 class SentMotion {
@@ -16,7 +17,22 @@ class SentMotion {
   using Time = std::chrono::steady_clock::time_point;
   using XY = std::array<float,2>;
   using Counts = std::array<int,2>;
-  struct Budget { Time ready; XY error; bool close_range{}; };
+  struct Response {
+    XY scale{x_effect_per_input,y_effect_per_input};
+    float delay_ms{50.f}, spread_ms{20.f};
+  };
+  struct Budget {
+    Time ready; XY error; bool close_range{};
+    Response response{};
+    XY hand{},follow{};
+    bool sync{};
+  };
+  struct Sample { XY visible{},pending{}; std::array<long long,2> counts{}; };
+  Sample sample(Time ready,Response response) const {
+    Sample s{{},unseen(ready,{},response),total_};
+    for(int a=0;a<2;++a)s.visible[a]=float(total_[a])*response.scale[a]-s.pending[a];
+    return s;
+  }
 
   // Use the original two-dimensional distance: neither a small residual
   // after credit nor one small axis should unlock a distant target.
@@ -26,25 +42,36 @@ class SentMotion {
   }
   static constexpr float close_share=.75f;
 
-  void record(Time sent, std::array<int,2> delta) {
+  void record(Time sent, std::array<int,2> delta,bool physical=false) {
+    for(int a=0;a<2;++a)total_[a]+=delta[a];
+    // Merge high polling rate physical samples inside one millisecond.
+    if(physical && count_){
+      auto& prev=history_[(next_+history_.size()-1)%history_.size()];
+      if(sent>=prev.sent && sent-prev.sent<std::chrono::milliseconds(1)){
+        for(int a=0;a<2;++a)prev.delta[a]+=delta[a];
+        return;
+      }
+    }
     history_[next_] = {sent,delta};
     next_ = (next_+1)%history_.size();
     count_ = std::min(count_+1,history_.size());
   }
-  void reset() { count_=next_=0; }
+  void reset() { count_=next_=0;total_={}; }
 
-  XY unseen(Time ready, XY direction={}) const {
+  XY unseen(Time ready, XY direction={}) const {return unseen(ready,direction,Response{});}
+  XY unseen(Time ready, XY direction, Response response) const {
     XY pending{};
     for (size_t i=0;i<count_;++i) {
       const auto& event=history_[(next_+history_.size()-1-i)%history_.size()];
       const float age=std::chrono::duration<float,std::milli>(ready-event.sent).count();
-      if (age>=full_effect_ms+fade_effect_ms) break;
+      const float end=response.delay_ms+.5f*response.spread_ms;
+      if (age>=end) break;
       // Full credit for the measured response delay, then retire smoothly.
       // A send after capture but before this decision also gets full credit.
-      const float fraction=std::clamp((full_effect_ms+fade_effect_ms-age)/fade_effect_ms,0.f,1.f);
+      const float fraction=std::clamp((end-age)/response.spread_ms,0.f,1.f);
       for (int a=0;a<2;++a) {
         if (direction[a]*event.delta[a]<0) continue;
-        pending[a]+=event.delta[a]*(a==0?x_effect_per_input:y_effect_per_input)*fraction;
+        pending[a]+=event.delta[a]*response.scale[a]*fraction;
       }
     }
     return pending;
@@ -55,18 +82,31 @@ class SentMotion {
   // with available room, don't subtract the same credit from that request.
   Counts limit(Budget budget, Counts request) const {
     const float share=budget.close_range ? .50f+(close_share-.50f)*proximity(budget.error) : .50f;
-    const auto used=unseen(budget.ready,budget.error);
-    const auto opposite=unseen(budget.ready,{-budget.error[0],-budget.error[1]});
+    const auto used=unseen(budget.ready,budget.error,budget.response);
+    const auto opposite=unseen(budget.ready,{-budget.error[0],-budget.error[1]},budget.response);
     for(int a=0;a<2;++a){
       // Ignore only a tiny counterstep while the opposite move is still
       // arriving. A sustained small offset can be corrected after it expires.
-      if(std::abs(budget.error[a])<=4.f && opposite[a]!=0.f){
+      // In sync mode a small counterstep must outlast most of
+      // the previous send's response. Large turns are never held here.
+      const float magnitude=std::abs(budget.error[a]);
+      if(budget.sync && magnitude<48.f && opposite[a]!=0.f){
+        const float wait=std::min(56.f,budget.response.delay_ms)*std::clamp((48.f-magnitude)/24.f,0.f,1.f);
+        for(size_t i=0;i<count_;++i){
+          const auto& event=history_[(next_+history_.size()-1-i)%history_.size()];
+          if(std::chrono::duration<float,std::milli>(budget.ready-event.sent).count()>=wait)break;
+          if(event.delta[a]*budget.error[a]<0){request[a]=0;break;}
+        }
+      }
+      if(magnitude<=4.f && opposite[a]!=0.f){
         request[a]=0;
         continue;
       }
-      const float effect=a==0?x_effect_per_input:y_effect_per_input;
-      const float allowance=std::max(effect,share*std::abs(budget.error[a]));
-      const float room=std::max(0.f,allowance-std::abs(used[a]));
+      const float effect=budget.response.scale[a];
+      const float follow=budget.follow[a]*budget.error[a]>0 ?
+        std::min(std::abs(budget.follow[a]),std::abs(budget.error[a])):0.f;
+      const float allowance=std::max(effect,follow+share*(std::abs(budget.error[a])-follow));
+      const float room=std::max(0.f,allowance-std::abs(used[a])-(budget.hand[a]*budget.error[a]>0?std::abs(budget.hand[a]):0.f));
       const int cap=static_cast<int>(std::floor(room/effect+1e-5f));
       request[a]=request[a]*budget.error[a]>0 ? std::clamp(request[a],-cap,cap) : 0;
     }
@@ -80,7 +120,8 @@ class SentMotion {
   }
  private:
   struct Event { Time sent; std::array<int,2> delta; };
-  std::array<Event,64> history_{};
+  std::array<long long,2> total_{};
+  std::array<Event,256> history_{};
   size_t next_{},count_{};
 };
 }

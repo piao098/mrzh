@@ -29,10 +29,12 @@ def crops(cap, spans, size):
             yield n, cv2.cvtColor(img[y:y+size, x:x+size], cv2.COLOR_BGR2BGRA)
 
 
-def measure(proc, cap, spans, batch, wide=False):
+def measure(proc, cap, spans, batch, wide=False, steady=False):
     from itertools import islice
     red, blue = float(np.float32(.79)), float(np.float32(.64))
     size, width, height = (1280, 640, 768) if wide else (1000, 392, 392)
+    if steady:
+        size, width, height = 1280, 512, 360
     stream = crops(cap, spans, size)
     warm = False
     while group := list(islice(stream, batch)):
@@ -85,7 +87,9 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--segments", action="store_true", help="Seven 120-frame clips instead of 1800–3902")
     parser.add_argument("--baseline", type=Path)
-    parser.add_argument("--wide", action="store_true", help="1280 capture with 640x768 torso region")
+    region = parser.add_mutually_exclusive_group()
+    region.add_argument("--steady", action="store_true", help="1280 capture with 512x360 torso region")
+    region.add_argument("--wide", action="store_true", help="1280 capture with 640x768 torso region")
     parser.add_argument("--batch", type=int, default=1, choices=range(1, 129), metavar="1..128",
                         help="Predecode this many crops per group (4 or 6.6 MB per crop)")
     args = parser.parse_args()
@@ -94,11 +98,11 @@ def main():
         if (cap.get(cv2.CAP_PROP_FRAME_WIDTH), cap.get(cv2.CAP_PROP_FRAME_HEIGHT)) != (2560, 1440):
             parser.error("Expected a readable 2560x1440 recording")
         with args.output.open("x", newline="", encoding="utf-8") as out, subprocess.Popen(
-                [str(args.exe.resolve()), "--wide" if args.wide else "--context"], cwd=root,
+                [str(args.exe.resolve()), "--steady" if args.steady else "--wide" if args.wide else "--context"], cwd=root,
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
             writer = csv.writer(out)
             writer.writerow(FIELDS)
-            writer.writerows(measure(proc, cap, SEGMENTS if args.segments else [(1800, 2103)], args.batch, args.wide))
+            writer.writerows(measure(proc, cap, SEGMENTS if args.segments else [(1800, 2103)], args.batch, args.wide, args.steady))
             proc.stdin.close()
             if proc.wait(timeout=15):
                 raise RuntimeError("Native replay failed")

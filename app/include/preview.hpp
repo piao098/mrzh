@@ -5,6 +5,7 @@
 #include <vector>
 #include <windows.h>
 #include "core.hpp"
+#include "sync.hpp"
 #include "dxgi_capture.hpp"
 namespace mrzh {
 struct PanelSettings {
@@ -23,6 +24,12 @@ class PreviewWindow {
   PreviewWindow(int width,int height,int window_x,int window_y,const PanelSettings& initial,bool paired);
   ~PreviewWindow();
   bool pump();
+  void read_mouse(HWND game);
+  bool raw_available() const{return raw_available_;}
+  SentMotion hand;
+  bool consume_calibration();
+  void calibration_status(const std::wstring& status,bool running);
+
   PanelSettings settings() const;
   bool consume_save_request();
   bool consume_reset_request();
@@ -39,6 +46,8 @@ class PreviewWindow {
   HWND create_slider(int id,const wchar_t* name,int minimum,int maximum,int value,int y);
   void update_labels();
   void paint(HDC dc);
+  HWND input_game_{},calibrate_{},calibration_label_{};
+  bool calibration_request_{},raw_available_{};
   HWND window_{},confidence_{},iou_{},aimmy_sensitivity_{},mouse_jitter_{},ema_smoothing_{},exponential_edge_boost_{},exponential_min_speed_{},y_rate_multiplier_{},max_speed_{},process_noise_{},measurement_noise_{},path_combo_{},ema_enable_{},class_combo_{},status_{},hotkey_label_{},bind_button_{},output_enable_{},output_status_{},overlay_enable_{};
   HFONT status_font_{};
   HDC frame_dc_{};

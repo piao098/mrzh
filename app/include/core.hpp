@@ -20,8 +20,8 @@ float iou(const Detection& a, const Detection& b);
 std::vector<Detection> nms(std::vector<Detection> detections, float threshold);
 std::optional<Detection> select_target(const std::vector<Detection>& detections, float center_x, float center_y, int preferred_class);
 
-enum class AimmyPath { cubic_bezier=0,exponential=1,linear=2,perlin_noise=3,axis_exponential=4,feedback=5,budget=6,fine=7,close_range=8,rapid=9 };
-constexpr bool uses_close_range(AimmyPath path){return path==AimmyPath::close_range||path==AimmyPath::rapid;}
+enum class AimmyPath { cubic_bezier=0,exponential=1,linear=2,perlin_noise=3,axis_exponential=4,feedback=5,budget=6,fine=7,close_range=8,rapid=9,sync=10 };
+constexpr bool uses_close_range(AimmyPath path){return path==AimmyPath::close_range||path==AimmyPath::rapid||path==AimmyPath::sync;}
 constexpr bool uses_fine(AimmyPath path){return path==AimmyPath::fine||uses_close_range(path);}
 constexpr bool uses_budget(AimmyPath path){return path==AimmyPath::budget||uses_fine(path);}
 constexpr bool uses_feedback(AimmyPath path){return path==AimmyPath::feedback||uses_budget(path);}

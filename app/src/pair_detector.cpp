@@ -68,9 +68,9 @@ using Object = std::unique_ptr<PyObject, Release>;
 }
 
 struct PairDetector::State {
-  Object detect;
+  Object detect,calibration;
   ~State() {
-    detect.reset();
+    calibration.reset();detect.reset();
     if (Py_IsInitialized()) Py_FinalizeEx();
   }
 };
@@ -105,6 +105,28 @@ PairDetector::PairDetector() : state_(std::make_unique<State>()) {
 }
 
 PairDetector::~PairDetector() = default;
+void PairDetector::calibration_start(const std::string& folder){
+  Object module(PyImport_ImportModule("python_test.camera"));
+  if(!module)failure("camera module");
+  state_->calibration.reset(PyObject_CallMethod(module.get(),"Session","s",folder.c_str()));
+  if(!state_->calibration)failure("camera session");
+}
+void PairDetector::calibration_cancel(){state_->calibration.reset();}
+void PairDetector::calibration_sample(const Frame& frame,double ready,double read,const SyncFrame& z){
+  auto* pixels=reinterpret_cast<char*>(const_cast<std::uint8_t*>(frame.bgra.data()));
+  Object buffer(PyMemoryView_FromMemory(pixels,static_cast<Py_ssize_t>(frame.bgra.size()),PyBUF_READ));
+  if(!buffer)failure("camera buffer");
+  Object result(PyObject_CallMethod(state_->calibration.get(),"sample","OiiddLLLL",buffer.get(),frame.width,frame.height,
+    ready,read,z.hand.counts[0],z.hand.counts[1],z.automatic.counts[0],z.automatic.counts[1]));
+  if(!result)failure("camera sample");
+}
+std::array<float,8> PairDetector::calibration_finish(){
+  Object result(PyObject_CallMethod(state_->calibration.get(),"finish",nullptr));
+  calibration_cancel();
+  std::array<float,8> v{};
+  if(!result || !PyArg_ParseTuple(result.get(),"ffffffff",&v[0],&v[1],&v[2],&v[3],&v[4],&v[5],&v[6],&v[7]))failure("camera fit");
+  return v;
+}
 
 std::vector<Detection> PairDetector::infer(const Frame& frame, int screen_height,
                                           float red, float blue, double& elapsed_ms, PairFocus focus, PairStats* stats) {

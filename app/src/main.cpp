@@ -20,10 +20,11 @@
 #include "pair_detector.hpp"
 #include "preview.hpp"
 #include "trace.hpp"
+#include "calibration.hpp"
 namespace {
 std::wstring wide(const std::string& value){if(value.empty())return {};const int size=MultiByteToWideChar(CP_UTF8,0,value.data(),static_cast<int>(value.size()),nullptr,0);std::wstring result(static_cast<size_t>(size),L'\0');MultiByteToWideChar(CP_UTF8,0,value.data(),static_cast<int>(value.size()),result.data(),size);return result;}
 std::string utf8(const std::wstring& value){if(value.empty())return {};const int size=WideCharToMultiByte(CP_UTF8,0,value.data(),static_cast<int>(value.size()),nullptr,0,nullptr,nullptr);std::string result(static_cast<size_t>(size),'\0');WideCharToMultiByte(CP_UTF8,0,value.data(),static_cast<int>(value.size()),result.data(),size,nullptr,nullptr);return result;}
-constexpr std::array<const char*,10> path_names{"cubic_bezier","exponential","linear","perlin_noise","axis_exponential","feedback","budget","fine","close_range","rapid"};
+constexpr std::array<const char*,11> path_names{"cubic_bezier","exponential","linear","perlin_noise","axis_exponential","feedback","budget","fine","close_range","rapid","sync"};
 int movement_path_id(const std::string& value){
  for(int i=0;i<static_cast<int>(path_names.size());++i)if(value==path_names[i])return i;
  return 0;
@@ -148,6 +149,10 @@ int main(int argc,char** argv){
   const std::string detector_name=paired?"power_45.56_1.657":model.string();
   mrzh::AimmyPointerMotion controller(movement_path(active.movement_path),active.aimmy_sensitivity,active.ema_enabled,active.ema_smoothing,active.exponential_edge_boost,active.exponential_min_speed);std::mt19937 jitter_rng(std::random_device{}());
   mrzh::KalmanTracker tracker(active.process_noise,active.measurement_noise);mrzh::TargetLock target_lock;
+  mrzh::SyncTrack sync;
+  mrzh::Calibration calibration(config);
+  const auto& camera=calibration.camera;
+  HWND active_game{};
   const int configured_hotkey=config.get_int("hotkey","key",VK_F8);mrzh::Hotkey hotkey(configured_hotkey==VK_F12?VK_F8:configured_hotkey);
   mrzh::Trace trace(headless?"runs/trace/headless":"runs/trace");
   runtime_log(trace.directory().empty()?"trace unavailable":"trace="+trace.directory().string());
@@ -177,6 +182,10 @@ int main(int argc,char** argv){
     if(!overlay->available()){preview->set_overlay_available(false,overlay->unavailable_reason());active.overlay_enabled=false;}else overlay->set_enabled(active.overlay_enabled);
     hotkey.start_sampling();
   }
+  runtime_log("camera raw="+std::to_string(preview&&preview->raw_available())+" "+calibration.settings());
+  const auto calibration_error=[&](const std::exception& e){
+    runtime_log(e.what());calibration.stop(*pair,*preview,L"标定失败，请检查日志");
+  };
   std::unique_ptr<mrzh::LatestCapture> latest_capture;
   if(preview)latest_capture=std::make_unique<mrzh::LatestCapture>(capture,config.get_int("capture","timeout_ms",100));
   if(preview)preview->set_hotkey_status(hotkey.enabled(),mrzh::Hotkey::name(hotkey.key()),false);
@@ -188,9 +197,10 @@ int main(int argc,char** argv){
    if(events.stop){
     if(preview->output_armed())runtime_log("emergency stop: output disarmed");
     preview->set_output_armed(false);
+    if(calibration.running())calibration.stop(*pair,*preview,L"已停止标定");
    }
    if(events.stop||events.presses){
-    mouse_output.reset();tracker.reset();target_lock.reset();controller.reset();
+    mouse_output.reset();tracker.reset();target_lock.reset();sync.reset();controller.reset();
     preview->set_hotkey_status(hotkey.enabled(),mrzh::Hotkey::name(hotkey.key()),false);
     if(events.presses)mouse_diagnostic_log("toggle presses="+std::to_string(events.presses)+" aim="+(hotkey.enabled()?"on":"off"));
    }
@@ -207,7 +217,7 @@ int main(int argc,char** argv){
    if(preview&&!preview->pump()){runtime_log("normal exit requested: "+utf8(preview->close_reason()));break;}
    if(preview&&preview->consume_bind_request()){
     hotkey.begin_capture();
-    tracker.reset();target_lock.reset();controller.reset();mouse_output.reset();
+    tracker.reset();target_lock.reset();sync.reset();controller.reset();mouse_output.reset();
    }
    refresh_input();
    if(preview&&hotkey.capturing())hotkey.poll_capture();
@@ -222,12 +232,16 @@ int main(int argc,char** argv){
     tracker.configure(active.process_noise,active.measurement_noise);
     mouse_output.configure(1.0F,active.max_speed);
     if(overlay)overlay->set_enabled(active.overlay_enabled);
-    if(preview->consume_reset_request()){tracker.reset();target_lock.reset();controller.reset();mouse_output.reset();}
+    if(preview->consume_reset_request()){tracker.reset();target_lock.reset();sync.reset();controller.reset();mouse_output.reset();}
     if(preview->consume_save_request())persist();
    }
    if(active.movement_path!=previous_path){
-    mouse_output.reset();
+    mouse_output.reset();target_lock.reset();sync.reset();tracker.reset();
     mouse_diagnostic_log("movement_path="+movement_path_name(active.movement_path));
+   }
+   if(preview && pair && preview->consume_calibration()){
+    try{calibration.button(*pair,*preview,trace.directory().string());}
+    catch(const std::exception& e){calibration_error(e);}
    }
    if(overlay&&active.overlay_enabled&&std::chrono::steady_clock::now()>=next_order_check){
     next_order_check=std::chrono::steady_clock::now()+std::chrono::milliseconds(250);
@@ -248,7 +262,7 @@ int main(int argc,char** argv){
    }else capture_result=capture.grab(frame,config.get_int("capture","timeout_ms",100),error);
    row.ready=std::chrono::steady_clock::now();
    if(capture_result==mrzh::CaptureResult::timeout){++timeouts;continue;}
-   if(capture_result==mrzh::CaptureResult::recoverable_error){mouse_output.reset();tracker.reset();target_lock.reset();controller.reset();if(preview)preview->set_output_status(L"画面采集中断，鼠标输出已暂停，正在自动恢复",true);runtime_log(error);if(!latest_capture){Sleep(250);std::string recovery_error;if(capture.recover(recovery_error)){if(overlay)overlay->reposition(capture.capture_left(),capture.capture_top(),capture.capture_width(),capture.capture_height());runtime_log("DXGI capture recovered; aim state preserved; "+capture.description());}else runtime_log("DXGI recovery retry failed: "+recovery_error);}continue;}
+   if(capture_result==mrzh::CaptureResult::recoverable_error){mouse_output.reset();tracker.reset();target_lock.reset();sync.reset();controller.reset();if(preview)preview->set_output_status(L"画面采集中断，鼠标输出已暂停，正在自动恢复",true);runtime_log(error);if(!latest_capture){Sleep(250);std::string recovery_error;if(capture.recover(recovery_error)){if(overlay)overlay->reposition(capture.capture_left(),capture.capture_top(),capture.capture_width(),capture.capture_height());runtime_log("DXGI capture recovered; aim state preserved; "+capture.description());}else runtime_log("DXGI recovery retry failed: "+recovery_error);}continue;}
    if(capture_result==mrzh::CaptureResult::fatal_error)throw std::runtime_error(error);
    if(!dump_frame_path.empty()&&!frame_dumped){save_bmp(frame,dump_frame_path);frame_dumped=true;std::cout<<"captured_frame="<<std::filesystem::absolute(dump_frame_path).string()<<'\n';}
    const auto now=std::chrono::steady_clock::now();const float dt=std::chrono::duration<float>(now-previous).count();previous=now;double inference_ms=0;
@@ -257,26 +271,53 @@ int main(int argc,char** argv){
                          :person->infer(frame,inference_ms);
    // Apply taps and emergency stops observed during inference before output.
    refresh_input();
-   auto target=target_lock.select(detections,frame.width*0.5F,frame.height*0.5F,active.preferred_class,active.single_target_lock,active.lock_radius);std::optional<std::array<float,2>> predicted;float control_x=0,control_y=0;
    const auto path=movement_path(active.movement_path);
+   const bool dual=paired&&path==mrzh::AimmyPath::sync;
+   const bool output_armed=preview&&preview->output_armed();
+   if(preview && paired){
+    HWND fg=GetForegroundWindow();
+    if(fg!=active_game){
+      HWND next=mrzh::matches_game(fg,game_exe,game_class)?fg:nullptr;
+      if(next!=active_game){
+        if(active_game && calibration.running())calibration.stop(*pair,*preview,L"已离开游戏，标定取消");
+        active_game=next;sync.reset();target_lock.reset();tracker.reset();controller.reset();mouse_output.reset();
+      }
+    }
+    preview->read_mouse((dual||calibration.running())?active_game:nullptr);
+    if(active_game && (dual||calibration.running())){
+      row.sync.hand=preview->hand.sample(row.ready,camera.hand);
+      row.sync.automatic=mouse_output.sample(row.ready,camera.automatic);
+    }
+   }
+   const auto input_read=std::chrono::steady_clock::now();
+   const mrzh::SentMotion::XY center{frame.width*.5f,frame.height*.5f};
+   auto target=dual?sync.update(detections,center,active.preferred_class,active.single_target_lock,
+         active.lock_radius,row.ready,camera.automatic.delay_ms,row.sync):
+         target_lock.select(detections,center[0],center[1],active.preferred_class,active.single_target_lock,active.lock_radius);
+   if(dual && row.sync.state==mrzh::SyncFrame::acquired){controller.reset();tracker.reset();}
+   std::optional<std::array<float,2>> predicted;float control_x=0,control_y=0;
    std::optional<mrzh::SentMotion::Budget> budget;
-   if(hotkey.enabled()&&target){
+   if(hotkey.enabled()&&target&&(!dual || (active_game&&output_armed))){
     predicted=tracker.update(target->center_x(),target->center_y(),dt);
-    const float error_x=target->center_x()-frame.width*0.5F,error_y=target->center_y()-frame.height*0.5F;
+    const float error_x=dual?row.sync.command[0]:target->center_x()-center[0];
+    const float error_y=dual?row.sync.command[1]:target->center_y()-center[1];
     if(mrzh::uses_budget(path))budget=mrzh::SentMotion::Budget{row.ready,{error_x,error_y},mrzh::uses_close_range(path)};
-    if(mrzh::uses_feedback(path))
-      row.unseen=mouse_output.unseen(row.ready);
+    if(dual){
+      budget=row.sync.budget(row.ready,camera.automatic);
+      predicted=mrzh::SentMotion::XY{center[0]+error_x,center[1]+error_y};
+      row.unseen=row.sync.pending();
+    }else if(mrzh::uses_feedback(path))row.unseen=mouse_output.unseen(row.ready);
     const int jitter=std::clamp(active.mouse_jitter,0,15);
     std::uniform_int_distribution<int> random_jitter(-jitter,jitter);
-    const auto movement=controller.output(error_x,error_y,dt,random_jitter(jitter_rng),random_jitter(jitter_rng),row.unseen,active.y_rate_multiplier);
+    const auto movement=dual?row.sync.drive(controller,camera.automatic,dt,active.y_rate_multiplier):controller.output(error_x,error_y,dt,random_jitter(jitter_rng),random_jitter(jitter_rng),row.unseen,active.y_rate_multiplier);
     control_x=movement[0];
     control_y=movement[1];
-   }else if(!target){tracker.reset();controller.reset();}
-   const bool output_armed=preview&&preview->output_armed();mrzh::MouseMoveResult move_result=mrzh::MouseMoveResult::idle;
+   }else if(!target||dual){tracker.reset();controller.reset();}
+   mrzh::MouseMoveResult move_result=mrzh::MouseMoveResult::idle;
    row.decision=std::chrono::steady_clock::now();
    row.frame=static_cast<std::uint64_t>(frames)+1;
    row.aim=hotkey.enabled();row.armed=output_armed;
-   if(output_armed&&row.aim&&target)
+   if(output_armed&&row.aim&&target&&(!dual||active_game))
     move_result=mouse_output.move(control_x,control_y,row.frame,&row.sequence,budget);
    else mouse_output.reset(output_armed&&row.aim&&mrzh::uses_budget(path));
    row.dt_ms=dt*1000.;row.inference_ms=inference_ms;row.timeouts=latest_capture?frame.capture_timeouts:timeouts;timeouts=0;
@@ -288,6 +329,13 @@ int main(int argc,char** argv){
    row.detections=static_cast<int>(detections.size());row.target=target;
    row.control_x=control_x;row.control_y=control_y;row.settings=active;
    trace.record(row);
+   if(calibration.running() && active_game){
+    try{
+      if(calibration.process(*pair,*preview,frame,row.ready,input_read,row.sync,persist)){
+        sync.reset();controller.reset();tracker.reset();runtime_log("calibration ended "+calibration.settings());
+      }
+    }catch(const std::exception& e){calibration_error(e);}
+   }
    if(preview){mouse_diagnostic.record(hotkey.enabled(),output_armed,detections,target,control_x,control_y,move_result,mouse_output);if(now-diagnostic_previous>=std::chrono::seconds(1)){mouse_diagnostic_log(mouse_diagnostic.summary());mouse_diagnostic.reset(mouse_output);diagnostic_previous=now;}}
    if(preview&&now-visual_refresh_previous>=std::chrono::milliseconds(33)){
     visual_refresh_previous=now;

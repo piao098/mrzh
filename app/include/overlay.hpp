@@ -7,6 +7,7 @@
 #include "core.hpp"
 
 namespace mrzh {
+bool matches_game(HWND window,const std::wstring& executable,const std::wstring& window_class);
 class OverlayWindow {
  public:
   OverlayWindow(int x,int y,int width,int height);

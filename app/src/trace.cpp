@@ -32,7 +32,7 @@ Trace::Trace(const std::filesystem::path& root){
            "left,top,width,height,focus,red_candidates,blue_searches,blue_matches,outside_focus,detections,"
            "class_id,score,x,y,error_x,error_y,red_x,red_y,red_score,red_d,blue_x,blue_y,blue_score,blue_d,"
            "aim,armed,control_x,control_y,reason,threshold1,threshold2,path,sensitivity,ema,smoothing,boost,"
-           "floor,y_scale,cap,jitter,lock_radius,single_lock,preferred_class,unseen_x,unseen_y,residual_x,residual_y,focus_height\n"<<std::fixed<<std::setprecision(4);
+           "floor,y_scale,cap,jitter,lock_radius,single_lock,preferred_class,unseen_x,unseen_y,residual_x,residual_y,focus_height,lock_state,lock_ms,hand_x,hand_y,auto_x,auto_y,hand_pending_x,hand_pending_y,auto_pending_x,auto_pending_y,camera_x,camera_y,velocity_x,velocity_y,lead_x,lead_y,command_x,command_y\n"<<std::fixed<<std::setprecision(4);
   moves_<<"frame,sequence,local_time,requested_ms,send_ms,completed_ms,elapsed_ms,requested_x,requested_y,"
           "sent_x,sent_y,status,send_count,error\n"<<std::fixed<<std::setprecision(4);
   pending_.reserve(capacity);
@@ -100,10 +100,16 @@ void Trace::write(const FrameTrace& f){
          <<s.ema_smoothing<<','<<s.exponential_edge_boost<<','<<s.exponential_min_speed<<','<<s.y_rate_multiplier
          <<','<<s.max_speed<<','<<s.mouse_jitter<<','<<s.lock_radius<<','<<s.single_target_lock<<','<<s.preferred_class
          <<','<<f.unseen[0]<<','<<f.unseen[1]<<',';
-  if(f.target)frames_<<SentMotion::residual(f.target->center_x()-f.width*.5f,f.unseen[0])<<','
+  if(f.settings.movement_path==static_cast<int>(AimmyPath::sync) && f.target && f.sync.state!=SyncFrame::idle)
+    frames_<<SentMotion::residual(f.sync.command[0],f.unseen[0])<<','<<SentMotion::residual(f.sync.command[1],f.unseen[1]);
+  else if(f.target)frames_<<SentMotion::residual(f.target->center_x()-f.width*.5f,f.unseen[0])<<','
                      <<SentMotion::residual(f.target->center_y()-f.height*.5f,f.unseen[1]);
   else frames_<<',';
-  frames_<<','<<f.focus_height<<'\n';
+  const auto& z=f.sync;
+  frames_<<','<<f.focus_height<<','<<z.state<<','<<z.age_ms;
+  const auto pair=[this](const auto& xy){frames_<<','<<xy[0]<<','<<xy[1];};
+  pair(z.hand.counts);pair(z.automatic.counts);pair(z.hand.pending);pair(z.automatic.pending);
+  pair(z.camera);pair(z.velocity);pair(z.lead);pair(z.command);frames_<<'\n';
 }
 
 void Trace::write(const MouseOutputEvent& e){

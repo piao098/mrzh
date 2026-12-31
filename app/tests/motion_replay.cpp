@@ -2,6 +2,7 @@
 // from scripts/feedback.py; replay the production controller and quantizer.
 #include "core.hpp"
 #include "feedback.hpp"
+#include "sync.hpp"
 #include <iostream>
 #include <string_view>
 #include <vector>
@@ -50,13 +51,14 @@ static int closed_loop(float y_scale){
   AimmyPointerMotion controller(path,sensitivity,true,smoothing,boost,2.f);
   RelativeMotionAccumulator output;
   SentMotion history;
+  SyncTrack track;
   std::vector<Difference> changes;
   double ready,sent,dt,x,y;
   int active,armed;
   XY logged;
   while(std::cin>>active>>armed>>ready>>sent>>dt>>x>>y>>logged[0]>>logged[1]){
     if(!active){
-      controller.reset();output.reset();changes.clear();
+      track.reset();controller.reset();output.reset();changes.clear();
       if(!armed||!uses_budget(path))history.reset();
       std::cout<<"0 0 0 0 0\n";
       continue;
@@ -66,9 +68,18 @@ static int closed_loop(float y_scale){
       y+=model[1].travel(ready-d.sent)*d.counts[1];
     }
     const SentMotion::XY e{float(x),float(y)};
-    const auto raw=controller.output(e[0],e[1],float(dt*.001),0,0,history.unseen(tick(ready)),y_scale);
+    SentMotion::XY raw{};
+    SentMotion::Budget budget{tick(ready),e,uses_close_range(path)};
+    if(path==AimmyPath::sync){
+      SyncFrame row;row.automatic=history.sample(tick(ready),{});
+      const Detection d{e[0],e[1],e[0],e[1],1.f,1};
+      // One logged point only: isolate control, without re-selecting targets.
+      if(track.update({d},{},1,true,112,tick(ready),50,row)){
+        raw=row.drive(controller,{},float(dt*.001),y_scale);budget=row.budget(tick(ready),{});
+      }else{controller.reset();output.reset();}
+    }else raw=controller.output(e[0],e[1],float(dt*.001),0,0,history.unseen(tick(ready)),y_scale);
     const auto requested=output.step(raw[0],raw[1],1,200);
-    const auto result=uses_budget(path)?history.limit({tick(ready),e,uses_close_range(path)},requested):requested;
+    const auto result=uses_budget(path)?history.limit(budget,requested):requested;
     if(result[0]||result[1])history.record(tick(sent),result);
     if(logged!=result)changes.push_back({sent,{logged[0]-result[0],logged[1]-result[1]}});
     std::cout<<x<<' '<<y<<' '<<result[0]<<' '<<result[1]<<' '<<(requested!=result)<<'\n';

@@ -1,6 +1,7 @@
 #pragma once
 #include <memory>
 #include "core.hpp"
+#include "sync.hpp"
 #include "dxgi_capture.hpp"
 
 namespace mrzh {
@@ -20,6 +21,10 @@ class PairDetector {
  public:
   PairDetector();
   ~PairDetector();
+  void calibration_start(const std::string& folder);
+  void calibration_sample(const Frame&,double ready,double read,const SyncFrame&);
+  std::array<float,8> calibration_finish();
+  void calibration_cancel();
   PairDetector(const PairDetector&) = delete;
   PairDetector& operator=(const PairDetector&) = delete;
   std::vector<Detection> infer(const Frame& frame, int screen_height,

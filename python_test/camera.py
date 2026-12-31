@@ -1,0 +1,97 @@
+"""Foreground-only, user-started camera calibration. No mouse output or image files."""
+from pathlib import Path
+import csv
+import cv2 as cv
+import numpy as np
+
+
+def fit(rows):
+    # Sample columns: image ms, input snapshot ms, hand XY, sent XY, screen XY, quality.
+    data = np.asarray(rows, dtype=float)
+    result = np.zeros((2, 4))
+    if len(data) < 80:
+        return result
+    t, read = data[:, 0], data[:, 1]
+    end = np.arange(len(t))
+    start = np.maximum(0, np.searchsorted(t, t-32))
+    invalid = np.cumsum(data[:, 8] < .5)
+    valid = ((t-t[start] >= 18) & (t-t[start] <= 45) &
+             (invalid[end] == invalid[start]) & (t > t[0]+180))
+    # Exclude windows with activity from the other source, including its delay tail.
+    left = np.maximum(0, np.searchsorted(read, t[start]-130)-1)
+    right = np.maximum(0, np.searchsorted(read, t, side='right')-1)
+    observed = data[:, 6:8]-data[start, 6:8]
+    for source in range(2):
+        counts = data[:, 2+2*source:4+2*source]
+        other = data[:, 4-2*source:6-2*source]
+        travel = np.cumsum(np.abs(np.diff(other, axis=0, prepend=other[:1])).sum(axis=1))
+        clean = valid & (travel[right] == travel[left])
+        axes = []
+        for axis in range(2):
+            use = np.flatnonzero(clean & (np.abs(observed[:, axis]) >= 3))
+            if len(use) < 48:
+                continue
+            train, test = np.split(use, [int(.65*len(use))])
+            if t[train[-1]]-t[train[0]] < 400:
+                continue
+            y = observed[:, axis]
+            if min((y[train]>0).sum(), (y[train]<0).sum()) < 6:
+                continue
+            # Uniform response over a short interval, sampled at five midpoints.
+            grid = np.arange(-120, 25, 2)
+            curves = np.array([np.interp(t+offset, read, counts[:, axis]) for offset in grid])
+            curves -= curves[:, start]
+            candidates = []
+            for delay in range(12, 97, 2):
+                for width in (10, 20, 30, 40):
+                    offsets = -delay + np.arange(-2, 3)*(width//5)
+                    x = curves[(offsets-grid[0])//2].mean(axis=0)
+                    good = train[np.abs(x[train]) >= 2]
+                    if len(good) < .6*len(train):
+                        continue
+                    gain = np.median(y[good]/x[good])
+                    if not .03 <= gain <= 5:
+                        continue
+                    loss = np.minimum(np.abs(y-gain*x), 40)
+                    candidates.append((loss[train].mean(), delay, width, gain, loss[test].mean()))
+            if not candidates:
+                continue
+            _, delay, width, gain, held = min(candidates)
+            if held < .45*np.minimum(np.abs(y[test]), 40).mean():
+                axes.append((axis, delay, width, gain))
+        if axes and (len(axes)==1 or abs(axes[0][1]-axes[1][1]) <= 16):
+            for axis, _, _, gain in axes:
+                result[source, axis] = gain
+            result[source, 2:] = np.median([a[1:3] for a in axes], axis=0)
+    return result
+
+
+class Session:
+    def __init__(self, folder):
+        self.folder = Path(folder)
+        self.rows = []
+        self.previous = None
+        self.screen = np.zeros(2)
+        self.window = cv.createHanningWindow((320, 320), cv.CV_32F)
+
+    def sample(self, pixels, width, height, ready, read, hx, hy, ax, ay):
+        frame = np.frombuffer(pixels, np.uint8).reshape(height, width, 4)
+        small = cv.resize(frame, (320, 320), interpolation=cv.INTER_AREA)
+        gray = cv.cvtColor(small, cv.COLOR_BGRA2GRAY).astype(np.float32)
+        quality = 0.
+        if self.previous is not None:
+            shift, quality = cv.phaseCorrelate(self.previous, gray.copy(), self.window)
+            if np.isfinite(shift).all() and np.isfinite(quality) and max(map(abs, shift)) < 42:
+                self.screen -= np.array(shift)*[width/320, height/320]
+            else:
+                quality = 0.
+        self.previous = gray
+        self.rows.append([ready, read, hx, hy, ax, ay, *self.screen, quality])
+
+    def finish(self):
+        path = self.folder / f'calibration-{int(self.rows[0][0])}.csv'
+        with path.open('w', newline='') as file:
+            writer = csv.writer(file)
+            writer.writerow('ready_ms,read_ms,hand_x,hand_y,auto_x,auto_y,scene_x,scene_y,quality'.split(','))
+            writer.writerows(self.rows)
+        return tuple(map(float, fit(self.rows).ravel()))

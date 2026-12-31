@@ -1,5 +1,12 @@
 # Architecture
 
+## 双路控制（sync，配对模式默认路径 10）
+
+- `PreviewWindow` 在交互模式读取游戏位于前台时的相对鼠标原始输入，拒绝绝对坐标、空设备与本程序标记。`MouseOutput` 只在前台发送成功后记录另一份历史。二者按各自倍率、延迟中心和响应宽度，把累计输入分为画面已体现和待体现两部分。正常循环不做背景跟踪。焦点改变、热键、切换路径和采集中断时清跟踪状态。
+- `SyncTrack` 选人使用上一点、短时运动、镜头位移和红蓝间距；候选难以区分或不匹配时保留原记录最多 96 ms，不输出旧点。不是外观识别，同尺寸交叉仍可能换人。锁定半径 112 是关联距离上限，不是相对准心的范围。新路径从 640×768 改为 512×360，保持 1280 采集。
+- 对比约 24 ms 内前后两段补偿后的速度。方向突变清掉对应轴的提前量；方向越稳定、轨迹越直，预测越充分，单轴最多 40 px。先预留维持速度所需的位移，再用近点控制器修正剩余偏差。发送线程复核同向额度，计入手动待生效量，小幅换向等前一次运动生效。旧路径保留原算法。`lock_state`: 0 空，1 初选，2 连续，3 暂失，4 恢复，5 歧义。速度单位 px/ms。
+- 面板主动标定期间，`python_test/camera.py` 对相邻缩略图做平移估计，保存数字到本场 `calibration-*.csv`。仅用另一通道静止的窗口，前 65% 估计，后 35% 复核；各来源独立倍率、同一来源两轴共用延迟中心和宽度。通过后自动写 `[camera]`。默认值 X=0.50、Y=0.65、中心 50 ms、宽 20 ms 为初值。运动视差、后坐力、移动人物和不同视角会影响标定。
+
 ## Frame and output trace
 
 Interactive mode runs DXGI capture on a producer thread and keeps a single replaceable latest-frame slot. Detection never waits behind a FIFO of old images; `capture_skipped` counts completed captures replaced before consumption, while DXGI `accumulated` counts desktop updates reported by the driver. The capture buffer, latest slot, and consumer frame exchange ownership under a short lock, so the consumer does not copy the full BGRA image a second time. Headless mode retains synchronous capture for straightforward automated runs. Current no-target desktop measurements show similar capture-to-decision averages for both paths; the producer thread's expected advantage is under heavier detection load, which still needs game trace validation. The mouse worker permits one in-flight and one replaceable pending move. Frame and request IDs join the decision to its terminal event, independent of completion order. Timestamps use a steady clock anchored once to local wall time. A dedicated writer swaps two preallocated 2048-record buffers, flushing every 250 ms or at 128 records. Overflow loses telemetry only; the session summary reports losses and I/O errors. The trace outlives the sender and drains after its last callback. No images enter the log.

@@ -20,6 +20,38 @@
 int main(){
   {
     using namespace mrzh;
+    using namespace std::chrono;
+    SyncTrack track;
+    auto point=[](float x,int gap=200){return Detection{x,0,x,0,1,1,BadgeCenters{0,0,gap,0}};};
+    SyncFrame z;
+    auto step=[&](int t,std::vector<Detection> candidates){
+      z={};return track.update(candidates,{0,0},1,true,112,SentMotion::Time{}+milliseconds(t),50,z);
+    };
+    assert(step(0,{point(20),point(-50)})->center_x()==20);
+    assert(step(8,{point(25),point(0)})->center_x()==25);
+    assert(step(16,{point(30)}));assert(step(24,{point(35)}));assert(z.lead[0]>0);
+    assert(step(32,{point(29)}));assert(z.lead[0]==0);
+    for(int t=36;t<72;t+=4)assert(!step(t,{point(-110),point(27,350)}));
+    assert(step(72,{point(29),point(-110)})->center_x()==29);
+    assert(z.state==SyncFrame::resumed && z.lead[0]==0);
+    assert(!step(80,{point(25),point(33)}));assert(z.state==SyncFrame::ambiguous);
+    assert(step(172,{point(-110)})->center_x()==-110 && z.state==SyncFrame::acquired);
+    track.reset();
+    SentMotion hand,automatic;
+    const auto now=SentMotion::Time{};
+    hand.record(now,{20,0},true);automatic.record(now,{10,0});
+    for(int i=0;i<12;++i){
+      const auto t=now+milliseconds(i*8);
+      z={};z.hand=hand.sample(t,{});z.automatic=automatic.sample(t,{});
+      assert(track.update({point(15-z.hand.visible[0]-z.automatic.visible[0])},{},1,true,112,t,50,z));
+      assert(std::abs(z.velocity[0])<1e-4f);
+      if(!i)assert(automatic.limit(z.budget(t,{}),{30,0})[0]==0);
+    }
+    assert(z.command[0]==0 && z.pending()[0]==0);
+    std::cout<<"sync: foreground motion accounting, reversal, occlusion and ambiguity passed\n";
+  }
+  {
+    using namespace mrzh;
     AimmyPointerMotion fine(AimmyPath::fine,.68f,true,1.f,4.f,2.f);
     // No impulses on alternating near-centre observations, including
     // when uneven frame times would have changed the integer rounding.

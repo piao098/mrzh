@@ -1,0 +1,105 @@
+#include "sync.hpp"
+#include <algorithm>
+#include <cmath>
+
+namespace mrzh {
+namespace {
+float ms(SyncTrack::Time a,SyncTrack::Time b){return std::chrono::duration<float,std::milli>(a-b).count();}
+float gap(const Detection& d){return d.badges?float(d.badges->blue_x-d.badges->red_x):0.f;}
+}
+SyncFrame::XY SyncFrame::drive(AimmyPointerMotion& controller,SentMotion::Response response,float dt,float y_scale) const{
+  const auto credit=pending();
+  XY correction=command,remaining=credit,feed{};
+  for(int a=0;a<2;++a){
+    if(lead[a]*command[a]<=0 || age_ms<=0)continue;
+    // Reserve the part of the outstanding motion required for steady travel.
+    // The existing close/far controller corrects only the remaining offset.
+    const float interval=std::min(age_ms,12.f);
+    const float travel=std::abs(velocity[a])*interval;
+    const float distance=std::min(std::abs(lead[a]),std::abs(command[a]));
+    const float already=std::clamp(std::copysign(1.f,command[a])*credit[a],0.f,distance);
+    const float follow=std::min(distance-already,travel);
+    feed[a]=std::copysign(follow/response.scale[a],command[a]);
+    correction[a]-=std::copysign(already+follow,command[a]);
+    remaining[a]-=std::copysign(already,command[a]);
+  }
+  auto out=controller.output(correction[0],correction[1],dt,0,0,remaining,y_scale);
+  for(int a=0;a<2;++a)out[a]+=feed[a];
+  return out;
+}
+std::optional<Detection> SyncTrack::update(const std::vector<Detection>& points,XY center,
+    int preferred,bool lock,float radius,Time ready,float delay,SyncFrame& row){
+  XY camera{};
+  for(int a=0;a<2;++a)camera[a]=row.hand.visible[a]+row.automatic.visible[a];
+  row.age_ms=last_?ms(ready,last_time_):0.f;
+  if(row.age_ms>=96.f || row.age_ms<0)reset();
+  std::optional<Detection> selected;
+  if(last_ && lock){
+    for(int a=0;a<2;++a)row.camera[a]=camera[a]-last_camera_[a];
+    const float ahead=std::min(row.age_ms,32.f);
+    const float x=last_->center_x()+velocity_[0]*ahead-row.camera[0];
+    const float y=last_->center_y()+velocity_[1]*ahead-row.camera[1];
+    const float reach=std::min(radius,38.f+1.65f*row.age_ms);
+    float best=1e9f,second=best;
+    for(const auto& d:points){
+      if(d.class_id!=last_->class_id)continue;
+      const float size_change=std::abs(gap(d)-gap(*last_));
+      const float distance=std::hypot(d.center_x()-x,d.center_y()-y);
+      if(distance>reach || size_change>std::max(24.f,.16f*gap(*last_)))continue;
+      const float score=distance+1.5f*size_change;
+      if(score<best){second=best;best=score;selected=d;}
+      else second=std::min(second,score);
+    }
+    if(!selected || second-best<6.f){
+      row.state=selected?SyncFrame::ambiguous:SyncFrame::holding;
+      missing_=true;
+      return {}; // No output for a guessed or stale point.
+    }
+  }else selected=select_target(points,center[0],center[1],preferred);
+  if(!selected){reset();return {};}
+  const XY error{selected->center_x()-center[0],selected->center_y()-center[1]};
+  const XY world{error[0]+camera[0],error[1]+camera[1]};
+  row.state=!last_?SyncFrame::acquired:missing_?SyncFrame::resumed:SyncFrame::continued;
+  if(!last_ || missing_ || row.age_ms>28.f || !lock){count_=0;velocity_={};}
+  // Compare the two halves of a short time window. An inconsistent axis
+  // loses its lead immediately; no synthetic position enters the history.
+  if(count_>=2){
+    int first=count_-2;
+    while(first>0 && ms(ready,samples_[first].t)<24.f)--first;
+    const float span=ms(ready,samples_[first].t);
+    int mid=first+1;
+    while(mid+1<count_ && ms(ready,samples_[mid+1].t)>=span*.5f)++mid;
+    const float recent=ms(ready,samples_[mid].t);
+    if(span>=12.f && recent>=2.f && span-recent>=2.f){
+      for(int a=0;a<2;++a){
+        const float v0=(samples_[mid].world[a]-samples_[first].world[a])/(span-recent);
+        const float v1=(world[a]-samples_[mid].world[a])/recent;
+        const float last_step=world[a]-samples_[count_-1].world[a];
+        float travel=std::abs(last_step);
+        for(int j=first+1;j<count_;++j)travel+=std::abs(samples_[j].world[a]-samples_[j-1].world[a]);
+        const float coherence=std::abs(world[a]-samples_[first].world[a])/std::max(1.f,travel);
+        const float v=(world[a]-samples_[first].world[a])/span;
+        const bool turn=v0*v1<=0 || (v*last_step<0 && std::abs(last_step)>1.f);
+        const float consistency=1.f-std::abs(v1-v0)/(.05f+std::abs(v0)+std::abs(v1));
+        const float signal=std::clamp((std::abs(v)*span-3.f)/5.f,0.f,1.f)*coherence*coherence;
+        velocity_[a]=turn?0.f:std::clamp(v,-3.f,3.f)*consistency*signal;
+        // Only sustained, consistent motion earns the full delay window.
+        const float steady=std::clamp((consistency-.65f)/.30f,0.f,1.f)*std::clamp((span-14.f)/10.f,0.f,1.f);
+        row.lead[a]=std::clamp(velocity_[a]*(std::min(delay,48.f)*(.45f+.55f*steady)+std::min(row.age_ms,10.f)),-40.f,40.f);
+      }
+    }
+  }
+  row.velocity=velocity_;
+  for(int a=0;a<2;++a){
+    // Do not reverse an existing correction in anticipation of a crossing.
+    const float requested=error[a]+row.lead[a];
+    row.command[a]=(requested*error[a]<0 && std::abs(error[a])>2.f)?0.f:requested;
+  }
+  if(count_==int(samples_.size())){
+    std::move(samples_.begin()+1,samples_.end(),samples_.begin());--count_;
+  }
+  samples_[count_++]={ready,world};
+  last_=selected;last_camera_=camera;last_time_=ready;missing_=false;
+  return selected;
+}
+}

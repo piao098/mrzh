@@ -9,13 +9,13 @@
 #include <string>
 namespace mrzh {
 namespace {
-constexpr int kPanelWidth=360,kSaveButton=2001,kResetButton=2002,kClassCombo=2003,kBindButton=2004,kOutputEnable=2005,kOverlayEnable=2006,kPathCombo=2007,kEmaEnable=2008,kFirstSlider=2100;
+constexpr int kCalibrate=2009,kPanelWidth=360,kSaveButton=2001,kResetButton=2002,kClassCombo=2003,kBindButton=2004,kOutputEnable=2005,kOverlayEnable=2006,kPathCombo=2007,kEmaEnable=2008,kFirstSlider=2100;
 std::wstring value_text(const wchar_t* name,double value,int precision){std::wostringstream stream;stream<<name<<L": "<<std::fixed<<std::setprecision(precision)<<value;return stream.str();}
 }
 PreviewWindow::PreviewWindow(int width,int height,int window_x,int window_y,const PanelSettings& initial,bool paired):preview_width_(width),preview_height_(height),lock_radius_(initial.lock_radius),single_target_lock_(initial.single_target_lock),paired_(paired){
   INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_BAR_CLASSES};InitCommonControlsEx(&controls);
   const wchar_t* name=L"MrzhControlWindow";WNDCLASSW cls{};cls.lpfnWndProc=window_proc;cls.hInstance=GetModuleHandleW(nullptr);cls.lpszClassName=name;cls.hCursor=LoadCursor(nullptr,IDC_ARROW);cls.hbrBackground=reinterpret_cast<HBRUSH>(COLOR_BTNFACE+1);RegisterClassW(&cls);
-  RECT rect{0,0,width+kPanelWidth,std::max(height,960)};AdjustWindowRect(&rect,WS_OVERLAPPEDWINDOW,FALSE);
+  RECT rect{0,0,width+kPanelWidth,std::max(height,1010)};AdjustWindowRect(&rect,WS_OVERLAPPEDWINDOW,FALSE);
   window_=CreateWindowExW(0,name,L"MRZH 辅瞄控制面板",WS_OVERLAPPEDWINDOW|WS_VISIBLE,window_x,window_y,rect.right-rect.left,rect.bottom-rect.top,nullptr,nullptr,cls.hInstance,this);
   if(!window_)throw std::runtime_error("control window creation failed");
   HDC window_dc=GetDC(window_);frame_dc_=CreateCompatibleDC(window_dc);frame_bitmap_=CreateCompatibleBitmap(window_dc,preview_width_,preview_height_);ReleaseDC(window_,window_dc);
@@ -37,9 +37,9 @@ PreviewWindow::PreviewWindow(int width,int height,int window_x,int window_y,cons
   ema_enable_=CreateWindowW(L"BUTTON",L"启用 EMA 平滑（降低抖动）",WS_CHILD|WS_VISIBLE|BS_AUTOCHECKBOX,panel_x,y,305,28,window_,reinterpret_cast<HMENU>(static_cast<INT_PTR>(kEmaEnable)),GetModuleHandleW(nullptr),nullptr);SendMessageW(ema_enable_,BM_SETCHECK,initial.ema_enabled?BST_CHECKED:BST_UNCHECKED,0);y+=32;
   CreateWindowW(L"STATIC",L"Aimmy 移动路径",WS_CHILD|WS_VISIBLE,panel_x,y,130,22,window_,nullptr,GetModuleHandleW(nullptr),nullptr);
   path_combo_=CreateWindowW(WC_COMBOBOXW,L"",WS_CHILD|WS_VISIBLE|CBS_DROPDOWNLIST,panel_x+140,y-3,165,150,window_,reinterpret_cast<HMENU>(static_cast<INT_PTR>(kPathCombo)),GetModuleHandleW(nullptr),nullptr);
-  for(const wchar_t* label:{L"三次贝塞尔曲线",L"指数（原版）",L"线性",L"噪声曲线",L"分轴减速",L"分轴延迟补偿",L"延迟补偿＋同向限额",L"近点纠偏＋同向限额",L"近点增强＋远距限额",L"近点强追＋远距限额"})
+  for(const wchar_t* label:{L"三次贝塞尔曲线",L"指数（原版）",L"线性",L"噪声曲线",L"分轴减速",L"分轴延迟补偿",L"延迟补偿＋同向限额",L"近点纠偏＋同向限额",L"近点增强＋远距限额",L"近点强追＋远距限额",L"双路速度同步"})
     SendMessageW(path_combo_,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label));
-  SendMessageW(path_combo_,CB_SETCURSEL,std::clamp(initial.movement_path,0,static_cast<int>(AimmyPath::rapid)),0);y+=42;
+  SendMessageW(path_combo_,CB_SETCURSEL,std::clamp(initial.movement_path,0,static_cast<int>(AimmyPath::sync)),0);y+=42;
   CreateWindowW(L"STATIC",paired_?L"红蓝骷髅配对":L"目标优先级",WS_CHILD|WS_VISIBLE,panel_x,y,130,22,window_,nullptr,GetModuleHandleW(nullptr),nullptr);
   class_combo_=CreateWindowW(WC_COMBOBOXW,L"",WS_CHILD|WS_VISIBLE|CBS_DROPDOWNLIST,panel_x+140,y-3,165,120,window_,reinterpret_cast<HMENU>(static_cast<INT_PTR>(kClassCombo)),GetModuleHandleW(nullptr),nullptr);
   SendMessageW(class_combo_,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(L"头部"));SendMessageW(class_combo_,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(L"身体"));SendMessageW(class_combo_,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(L"最近目标"));SendMessageW(class_combo_,CB_SETCURSEL,initial.preferred_class<0?2:initial.preferred_class,0);y+=42;
@@ -58,11 +58,40 @@ PreviewWindow::PreviewWindow(int width,int height,int window_x,int window_y,cons
   bind_button_=CreateWindowW(L"BUTTON",L"绑定按键",WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON,panel_x+160,y,145,34,window_,reinterpret_cast<HMENU>(static_cast<INT_PTR>(kBindButton)),GetModuleHandleW(nullptr),nullptr);y+=42;
   CreateWindowW(L"BUTTON",L"立即保存",WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON,panel_x,y,145,34,window_,reinterpret_cast<HMENU>(static_cast<INT_PTR>(kSaveButton)),GetModuleHandleW(nullptr),nullptr);
   CreateWindowW(L"BUTTON",L"重置跟踪",WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON,panel_x+160,y,145,34,window_,reinterpret_cast<HMENU>(static_cast<INT_PTR>(kResetButton)),GetModuleHandleW(nullptr),nullptr);
+  if(paired_){
+    y+=40;
+    calibrate_=CreateWindowW(L"BUTTON",L"标定镜头",WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON,panel_x,y,95,34,window_,reinterpret_cast<HMENU>(static_cast<INT_PTR>(kCalibrate)),GetModuleHandleW(nullptr),nullptr);
+    calibration_label_=CreateWindowW(L"STATIC",L"切回游戏，朝静物左右、上下\n来回移动鼠标，共 15 秒",WS_CHILD|WS_VISIBLE,panel_x+100,y,225,48,window_,nullptr,GetModuleHandleW(nullptr),nullptr);
+    RAWINPUTDEVICE device{1,2,RIDEV_INPUTSINK,window_};
+    raw_available_=RegisterRawInputDevices(&device,1,sizeof(device))!=FALSE;
+    if(!raw_available_)calibration_status(L"未接入物理鼠标，仅估计程序输出",false);
+  }
   update_labels();
 }
 PreviewWindow::~PreviewWindow(){if(frame_dc_&&frame_old_bitmap_)SelectObject(frame_dc_,frame_old_bitmap_);if(frame_bitmap_)DeleteObject(frame_bitmap_);if(frame_dc_)DeleteDC(frame_dc_);if(window_&&IsWindow(window_))DestroyWindow(window_);if(status_font_)DeleteObject(status_font_);}
 HWND PreviewWindow::create_slider(int id,const wchar_t* name,int minimum,int maximum,int value,int y){const int x=preview_width_+18;CreateWindowW(L"STATIC",name,WS_CHILD|WS_VISIBLE,x,y,305,20,window_,reinterpret_cast<HMENU>(static_cast<INT_PTR>(id+100)),GetModuleHandleW(nullptr),nullptr);HWND slider=CreateWindowW(TRACKBAR_CLASSW,L"",WS_CHILD|WS_VISIBLE|TBS_HORZ|TBS_NOTICKS,x,y+19,305,30,window_,reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),GetModuleHandleW(nullptr),nullptr);SendMessageW(slider,TBM_SETRANGE,TRUE,MAKELONG(minimum,maximum));SendMessageW(slider,TBM_SETPOS,TRUE,value);return slider;}
-LRESULT CALLBACK PreviewWindow::window_proc(HWND window,UINT message,WPARAM wparam,LPARAM lparam){auto* self=reinterpret_cast<PreviewWindow*>(GetWindowLongPtrW(window,GWLP_USERDATA));if(message==WM_NCCREATE){self=static_cast<PreviewWindow*>(reinterpret_cast<CREATESTRUCTW*>(lparam)->lpCreateParams);SetWindowLongPtrW(window,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(self));}if(self&&message==WM_PAINT){PAINTSTRUCT ps{};HDC dc=BeginPaint(window,&ps);self->paint(dc);EndPaint(window,&ps);return 0;}if(self&&message==WM_HSCROLL){self->update_labels();return 0;}if(self&&message==WM_CTLCOLORSTATIC&&(reinterpret_cast<HWND>(lparam)==self->status_||reinterpret_cast<HWND>(lparam)==self->output_status_)){HDC dc=reinterpret_cast<HDC>(wparam);const bool output=reinterpret_cast<HWND>(lparam)==self->output_status_;SetTextColor(dc,output?(self->output_warning_?RGB(200,40,40):RGB(0,130,0)):(self->aim_enabled_?RGB(0,150,0):RGB(200,40,40)));SetBkColor(dc,GetSysColor(COLOR_BTNFACE));return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_BTNFACE));}if(self&&message==WM_COMMAND){const int id=LOWORD(wparam);if(id==kPathCombo&&HIWORD(wparam)==CBN_SELCHANGE)self->update_labels();else if(id==kSaveButton)self->save_request_=true;else if(id==kResetButton)self->reset_request_=true;else if(id==kBindButton)self->bind_request_=true;return 0;}if(self&&message==WM_CLOSE){self->close_reason_=L"关闭按钮";self->open_=false;return 0;}if(self&&message==WM_DESTROY){self->open_=false;return 0;}return DefWindowProcW(window,message,wparam,lparam);}
+LRESULT CALLBACK PreviewWindow::window_proc(HWND window,UINT message,WPARAM wparam,LPARAM lparam){auto* self=reinterpret_cast<PreviewWindow*>(GetWindowLongPtrW(window,GWLP_USERDATA));if(message==WM_NCCREATE){self=static_cast<PreviewWindow*>(reinterpret_cast<CREATESTRUCTW*>(lparam)->lpCreateParams);SetWindowLongPtrW(window,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(self));}if(self && message==WM_INPUT && self->input_game_ && GetForegroundWindow()==self->input_game_){
+    RAWINPUT raw{};UINT bytes=sizeof(raw);
+    if(GetRawInputData(reinterpret_cast<HRAWINPUT>(lparam),RID_INPUT,&raw,&bytes,sizeof(RAWINPUTHEADER))==sizeof(raw)
+       && raw.header.dwType==RIM_TYPEMOUSE && raw.header.hDevice){
+      const auto& m=raw.data.mouse;
+      if(!(m.usFlags&MOUSE_MOVE_ABSOLUTE) && m.ulExtraInformation!=mouse_signature && (m.lLastX||m.lLastY)){
+        const DWORD lag=GetTickCount()-static_cast<DWORD>(GetMessageTime());
+        if(lag<200)self->hand.record(std::chrono::steady_clock::now()-std::chrono::milliseconds(lag),{int(m.lLastX),int(m.lLastY)},true);
+      }
+    }
+  }
+  if(self&&message==WM_PAINT){PAINTSTRUCT ps{};HDC dc=BeginPaint(window,&ps);self->paint(dc);EndPaint(window,&ps);return 0;}if(self&&message==WM_HSCROLL){self->update_labels();return 0;}if(self&&message==WM_CTLCOLORSTATIC&&(reinterpret_cast<HWND>(lparam)==self->status_||reinterpret_cast<HWND>(lparam)==self->output_status_)){HDC dc=reinterpret_cast<HDC>(wparam);const bool output=reinterpret_cast<HWND>(lparam)==self->output_status_;SetTextColor(dc,output?(self->output_warning_?RGB(200,40,40):RGB(0,130,0)):(self->aim_enabled_?RGB(0,150,0):RGB(200,40,40)));SetBkColor(dc,GetSysColor(COLOR_BTNFACE));return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_BTNFACE));}if(self&&message==WM_COMMAND){const int id=LOWORD(wparam);if(id==kPathCombo&&HIWORD(wparam)==CBN_SELCHANGE)self->update_labels();else if(id==kCalibrate)self->calibration_request_=true;else if(id==kSaveButton)self->save_request_=true;else if(id==kResetButton)self->reset_request_=true;else if(id==kBindButton)self->bind_request_=true;return 0;}if(self&&message==WM_CLOSE){self->close_reason_=L"关闭按钮";self->open_=false;return 0;}if(self&&message==WM_DESTROY){self->open_=false;return 0;}return DefWindowProcW(window,message,wparam,lparam);}
+void PreviewWindow::read_mouse(HWND game){
+  if(input_game_!=game){hand.reset();input_game_=game;}
+  MSG msg{};
+  while(PeekMessageW(&msg,window_,WM_INPUT,WM_INPUT,PM_REMOVE))DispatchMessageW(&msg);
+}
+bool PreviewWindow::consume_calibration(){const bool request=calibration_request_;calibration_request_=false;return request;}
+void PreviewWindow::calibration_status(const std::wstring& status,bool running){
+  SetWindowTextW(calibrate_,running?L"取消标定":L"标定镜头");
+  SetWindowTextW(calibration_label_,status.c_str());
+}
 bool PreviewWindow::pump(){MSG message{};while(PeekMessageW(&message,nullptr,0,0,PM_REMOVE)){TranslateMessage(&message);DispatchMessageW(&message);}return open_;}
 PanelSettings PreviewWindow::settings() const{PanelSettings result;result.confidence=static_cast<float>(SendMessageW(confidence_,TBM_GETPOS,0,0))/100;result.iou=static_cast<float>(SendMessageW(iou_,TBM_GETPOS,0,0))/100;result.aimmy_sensitivity=static_cast<float>(SendMessageW(aimmy_sensitivity_,TBM_GETPOS,0,0))/100;result.mouse_jitter=static_cast<int>(SendMessageW(mouse_jitter_,TBM_GETPOS,0,0));result.ema_smoothing=static_cast<float>(SendMessageW(ema_smoothing_,TBM_GETPOS,0,0))/100;result.exponential_edge_boost=static_cast<float>(SendMessageW(exponential_edge_boost_,TBM_GETPOS,0,0))/10;result.exponential_min_speed=static_cast<float>(SendMessageW(exponential_min_speed_,TBM_GETPOS,0,0))/10;result.y_rate_multiplier=static_cast<float>(SendMessageW(y_rate_multiplier_,TBM_GETPOS,0,0))/100;result.max_speed=static_cast<float>(SendMessageW(max_speed_,TBM_GETPOS,0,0));result.ema_enabled=SendMessageW(ema_enable_,BM_GETCHECK,0,0)==BST_CHECKED;result.movement_path=static_cast<int>(SendMessageW(path_combo_,CB_GETCURSEL,0,0));result.process_noise=static_cast<float>(SendMessageW(process_noise_,TBM_GETPOS,0,0));result.measurement_noise=static_cast<float>(SendMessageW(measurement_noise_,TBM_GETPOS,0,0));const int selection=static_cast<int>(SendMessageW(class_combo_,CB_GETCURSEL,0,0));result.preferred_class=selection==2?-1:selection;result.lock_radius=lock_radius_;result.single_target_lock=single_target_lock_;result.overlay_enabled=SendMessageW(overlay_enable_,BM_GETCHECK,0,0)==BST_CHECKED;return result;}
 bool PreviewWindow::consume_save_request(){const bool value=save_request_;save_request_=false;return value;}bool PreviewWindow::consume_reset_request(){const bool value=reset_request_;reset_request_=false;return value;}bool PreviewWindow::consume_bind_request(){const bool value=bind_request_;bind_request_=false;return value;}

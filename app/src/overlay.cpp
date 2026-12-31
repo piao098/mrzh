@@ -7,8 +7,6 @@
 #include <sstream>
 
 namespace mrzh {
-namespace {
-constexpr COLORREF kTransparent=RGB(0,0,0);
 
 bool matches_game(HWND window,const std::wstring& executable,const std::wstring& window_class){
   if(!window||!IsWindowVisible(window)||IsIconic(window))return false;
@@ -29,6 +27,8 @@ bool matches_game(HWND window,const std::wstring& executable,const std::wstring&
   return _wcsicmp(std::filesystem::path(path).filename().c_str(),executable.c_str())==0;
 }
 
+namespace {
+constexpr COLORREF kTransparent=RGB(0,0,0);
 // Both windows can be topmost. Compare their actual order, not just the style bit.
 struct Order { HWND overlay,game; bool seen_overlay{},seen_game{},game_above{}; };
 BOOL CALLBACK compare_order(HWND window,LPARAM param){

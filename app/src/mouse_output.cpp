@@ -27,7 +27,7 @@ MouseOutput::TargetResolver window_resolver(std::wstring executable_name,std::ws
   };
 }
 MouseOutput::ForegroundChecker foreground_checker(){return [](std::uintptr_t handle){const HWND foreground=GetForegroundWindow();return foreground&&GetAncestor(foreground,GA_ROOT)==reinterpret_cast<HWND>(handle);};}
-MouseOutput::InputSender system_sender(){return [](int x,int y){INPUT input{};input.type=INPUT_MOUSE;input.mi.dx=x;input.mi.dy=y;input.mi.dwFlags=MOUSEEVENTF_MOVE;SetLastError(ERROR_SUCCESS);return static_cast<unsigned int>(SendInput(1,&input,sizeof(input)));};}
+MouseOutput::InputSender system_sender(){return [](int x,int y){INPUT input{};input.type=INPUT_MOUSE;input.mi.dwExtraInfo=mouse_signature;input.mi.dx=x;input.mi.dy=y;input.mi.dwFlags=MOUSEEVENTF_MOVE;SetLastError(ERROR_SUCCESS);return static_cast<unsigned int>(SendInput(1,&input,sizeof(input)));};}
 }
 MouseOutput::MouseOutput(std::wstring executable_name,std::wstring window_class,EventSink sink):MouseOutput(window_resolver(std::move(executable_name),std::move(window_class)),foreground_checker(),system_sender(),std::move(sink)){}
 MouseOutput::MouseOutput(TargetResolver resolver,ForegroundChecker foreground_checker,InputSender input_sender,EventSink sink):sink_(std::move(sink)),resolve_target_(std::move(resolver)),is_foreground_(std::move(foreground_checker)),send_input_(std::move(input_sender)){worker_=std::jthread([this](std::stop_token stop){run(stop);});}
@@ -64,6 +64,14 @@ void MouseOutput::reset(bool keep_sent_history){
   discard_pending(MouseEventStatus::reset_dropped);last_requested_={};
   send_finished_.wait(lock,[this]{return !in_flight_;});last_sent_={};
   if(!keep_sent_history)sent_motion_.reset();
+}
+SentMotion::Sample MouseOutput::sample(SentMotion::Time ready,SentMotion::Response response) const {
+  std::scoped_lock lock(mutex_);
+  auto s=sent_motion_.sample(ready,response);
+  // Calibration needs session totals across hotkey resets, while tracking
+  // intentionally starts a new local reference whenever the history resets.
+  s.counts={sent_x_,sent_y_};
+  return s;
 }
 SentMotion::XY MouseOutput::unseen(SentMotion::Time ready) const {
   std::scoped_lock lock(mutex_);

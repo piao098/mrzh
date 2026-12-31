@@ -132,16 +132,17 @@ def verify_margin(proc):
     print("pair capture passed: 1000px crop recovers near-edge pair; legacy 640 misses; focus bounds enforced")
 
 
-def verify_wide(proc):
+def verify_wide(proc, steady=False):
     # Place the two badges outside the torso bounds at the upper corners.
-    for x,y,inside in [(320,256,True),(958,1022,True),(318,640,False),
-                       (960,640,False),(640,254,False),(640,1024,False)]:
+    w,h=(256,180) if steady else (320,384)
+    for x,y,inside in [(640-w,640-h,True),(638+w,638+h,True),(638-w,640,False),
+                       (640+w,640,False),(640,638-h,False),(640,640+h,False)]:
         image = np.full((1280,1280,4),60,np.uint8)
         image[y-46-100:y-46+100,x-160:x+160] = badges(320,320)[220:420,160:480]
         points = live_points(image,1280,1280,1440,.79,.64)
         assert [p[:2] for p in points] == [(x,y)], (x,y,points)
         assert replay(proc,image)[0] == int(inside), (x,y,inside)
-    print("wide capture passed: 640x768 torso corners and all four limits")
+    print(f"capture passed: {2*w}x{2*h} torso corners and all four limits")
 
 
 def video(proc, path, output, context=False):
@@ -182,10 +183,12 @@ def video(proc, path, output, context=False):
 
 if __name__ == "__main__":
     verify_pixels(sys.argv[1])
-    with subprocess.Popen([sys.argv[1],"--wide"],stdin=subprocess.PIPE,stdout=subprocess.PIPE,cwd=root) as process:
-        verify_wide(process)
-        process.stdin.close()
-        assert process.wait(timeout=15) == 0
+    for mode in ("--wide", "--steady"):
+        cmd=[sys.argv[1],mode]+(["--check-camera"] if mode=="--steady" else [])
+        with subprocess.Popen(cmd,stdin=subprocess.PIPE,stdout=subprocess.PIPE,cwd=root) as process:
+            verify_wide(process, mode == "--steady")
+            process.stdin.close()
+            assert process.wait(timeout=15) == 0
     for context in (False,True):
         command=[sys.argv[1]] + (["--context"] if context else [])
         with subprocess.Popen(command,stdin=subprocess.PIPE,stdout=subprocess.PIPE,cwd=root) as process:

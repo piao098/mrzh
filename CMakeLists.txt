@@ -10,7 +10,7 @@ file(GLOB MRZH_HEADERS CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/app/include/*.hpp"
 file(GLOB MRZH_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/app/src/*.cpp" "${CMAKE_SOURCE_DIR}/app/tests/*.cpp")
 set_property(SOURCE ${MRZH_SOURCES} APPEND PROPERTY OBJECT_DEPENDS "${MRZH_HEADERS}")
 
-add_library(mrzh_core STATIC app/src/core.cpp app/src/config.cpp)
+add_library(mrzh_core STATIC app/src/core.cpp app/src/sync.cpp app/src/config.cpp)
 target_include_directories(mrzh_core PUBLIC app/include)
 target_compile_options(mrzh_core PRIVATE /W4 /permissive-)
 add_executable(motion_replay app/tests/motion_replay.cpp)
@@ -64,3 +64,5 @@ target_compile_definitions(mrzh_overlay_tests PRIVATE UNICODE _UNICODE NOMINMAX 
 target_compile_options(mrzh_overlay_tests PRIVATE /W4 /permissive- /utf-8)
 add_test(NAME mrzh_overlay_tests COMMAND mrzh_overlay_tests)
 add_test(NAME mrzh_core_tests COMMAND mrzh_core_tests)
+add_executable(sync_replay app/tests/sync_replay.cpp)
+target_link_libraries(sync_replay PRIVATE mrzh_core)
