@@ -40,6 +40,32 @@ int main(){
     std::cout<<"fine: sign noise, persistent sub-count motion, delay and fast turn passed\n";
   }
   {
+    using namespace mrzh;
+    AimmyPointerMotion old(AimmyPath::fine,.68f,true,1.f,4.f,2.f);
+    AimmyPointerMotion fast(AimmyPath::close_range,.68f,true,1.f,4.f,2.f);
+    // A tiny Y error on a distant target must not change either axis.
+    for(float x:{180.f,90.f,56.f,-80.f}){
+      assert(old.output(x,8,.008f,0,0,{12,3},.74f)==fast.output(x,8,.008f,0,0,{12,3},.74f));
+    }
+    SentMotion history;
+    const auto now=SentMotion::Time{};
+    history.record(now,{0,6});
+    const auto pending=history.unseen(now);
+    assert(history.limit({now,{0,8},false},{0,8})[1]==0);
+    assert(history.limit({now,{0,8},true},{0,8})[1]==3);
+    assert(history.limit({now,{80,8},true},{0,8})[1]==0);
+    old.reset();fast.reset();
+    const auto previous=old.output(0,8,.008f,0,0,pending,1);
+    const auto close=fast.output(0,8,.008f,0,0,pending,1);
+    assert(close[1]>previous[1]);
+    history.record(now,{0,3});
+    assert(history.limit({now,{0,8},true},{0,8})[1]==0);
+    for(int n=0;n<32;++n){
+      assert(fast.output(0,n%2?8.f:-8.f,.008f,0,0,{},1)[1]==0);
+    }
+    std::cout<<"close range: far parity, bounded near correction and sign noise passed\n";
+  }
+  {
     mrzh::SentMotion pending;
     const auto t0=mrzh::SentMotion::Time{};
     pending.record(t0,{100,0});

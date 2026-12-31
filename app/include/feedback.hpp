@@ -16,7 +16,15 @@ class SentMotion {
   using Time = std::chrono::steady_clock::time_point;
   using XY = std::array<float,2>;
   using Counts = std::array<int,2>;
-  struct Budget { Time ready; XY error; };
+  struct Budget { Time ready; XY error; bool close_range{}; };
+
+  // Use the original two-dimensional distance: neither a small residual
+  // after credit nor one small axis should unlock a distant target.
+  static float proximity(XY error) {
+    const float t=std::clamp((56.f-std::hypot(error[0],error[1]))/36.f,0.f,1.f);
+    return t*t*(3.f-2.f*t);
+  }
+  static constexpr float close_share=.75f;
 
   void record(Time sent, std::array<int,2> delta) {
     history_[next_] = {sent,delta};
@@ -46,7 +54,7 @@ class SentMotion {
   // The controller already applied residual correction: intersect its request
   // with available room, don't subtract the same credit from that request.
   Counts limit(Budget budget, Counts request) const {
-    constexpr float share=.50f;
+    const float share=budget.close_range ? .50f+(close_share-.50f)*proximity(budget.error) : .50f;
     const auto used=unseen(budget.ready,budget.error);
     const auto opposite=unseen(budget.ready,{-budget.error[0],-budget.error[1]});
     for(int a=0;a<2;++a){

@@ -113,7 +113,7 @@ std::array<float,2> AimmyPointerMotion::output(float x,float y,float dt,int jitt
                                              std::array<float,2> unseen,float y_scale){
   y_scale=std::clamp(y_scale,.1f,2.f);
   const auto counts=step(x,y,x,y,dt,jitter_x,jitter_y,unseen,y_scale);
-  return {float(counts[0]),counts[1]*(path_==AimmyPath::fine?1.f:y_scale)};
+  return {float(counts[0]),counts[1]*(uses_fine(path_)?1.f:y_scale)};
 }
 std::array<int,2> AimmyPointerMotion::step(float target_x,float target_y,float observed_x,float observed_y,float dt,int jitter_x,int jitter_y,std::array<float,2> unseen,float fine_y_scale){
   const float x_error=observed_x,y_error=observed_y;
@@ -127,7 +127,7 @@ std::array<int,2> AimmyPointerMotion::step(float target_x,float target_y,float o
   const auto curve=uses_feedback(path_)?AimmyPath::axis_exponential:path_;
   const auto value=command(curve,target_x,target_y,sensitivity_,exponential_edge_boost_,exponential_min_speed_);
   const float smoothing=ema_enabled_?ema_smoothing_:1.0F;
-  if(path_==AimmyPath::fine){
+  if(uses_fine(path_)){
     // A small counterstep is less reliable while the previous move is
     // arriving. A large change can still turn immediately.
     const auto gain=[&](float error,float credit,double extra){
@@ -149,8 +149,22 @@ std::array<int,2> AimmyPointerMotion::step(float target_x,float target_y,float o
       if(!acquiring)return cadence_;
       return cadence_+float(blend(std::abs(error)/120.))*(frames-cadence_);
     };
-    const double gx=gain(observed_x,unseen[0],1.3)*turn_x_.weight(x_error,dt);
-    const double gy=gain(observed_y,unseen[1],2.2)*turn_y_.weight(y_error,dt);
+    const double proximity=path_==AimmyPath::close_range ? SentMotion::proximity({x_error,y_error}) : 0.;
+    const auto response=[&](Turn& turn,float error,float residual,float credit,double extra){
+      const double original=gain(residual,credit,extra)*turn.weight(error,dt);
+      if(proximity==0 || std::abs(error)<=2.f)return original;
+      // Credit was already subtracted from the error. Ease off only near
+      // the actual send ceiling. A single sign flip cannot trigger a kick.
+      const double used=std::max(0.,double(credit)/error);
+      const double room=blend((SentMotion::close_share-used)/.15);
+      const double recovery=blend(turn.elapsed/.048);
+      // Reduce a reversal in proportion to the old motion still in flight.
+      const double opposite=std::max(0.,-double(credit)/error);
+      const double faster=(1.+extra)*1.4*room*recovery/(1.+opposite);
+      return original+proximity*(faster-original);
+    };
+    const double gx=response(turn_x_,x_error,observed_x,unseen[0],1.3);
+    const double gy=response(turn_y_,y_error,observed_y,unseen[1],2.2);
     // Accumulate fractions in final mouse counts, before integer rounding.
     return {x_.step(value[0],observed_x,jitter_x,smoothing,timing(observed_x),gx),
             y_.step(value[1],observed_y,jitter_y,smoothing,timing(observed_y),gy*fine_y_scale)};

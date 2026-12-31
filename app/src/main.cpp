@@ -23,7 +23,7 @@
 namespace {
 std::wstring wide(const std::string& value){if(value.empty())return {};const int size=MultiByteToWideChar(CP_UTF8,0,value.data(),static_cast<int>(value.size()),nullptr,0);std::wstring result(static_cast<size_t>(size),L'\0');MultiByteToWideChar(CP_UTF8,0,value.data(),static_cast<int>(value.size()),result.data(),size);return result;}
 std::string utf8(const std::wstring& value){if(value.empty())return {};const int size=WideCharToMultiByte(CP_UTF8,0,value.data(),static_cast<int>(value.size()),nullptr,0,nullptr,nullptr);std::string result(static_cast<size_t>(size),'\0');WideCharToMultiByte(CP_UTF8,0,value.data(),static_cast<int>(value.size()),result.data(),size,nullptr,nullptr);return result;}
-constexpr std::array<const char*,8> path_names{"cubic_bezier","exponential","linear","perlin_noise","axis_exponential","feedback","budget","fine"};
+constexpr std::array<const char*,9> path_names{"cubic_bezier","exponential","linear","perlin_noise","axis_exponential","feedback","budget","fine","close_range"};
 int movement_path_id(const std::string& value){
  for(int i=0;i<static_cast<int>(path_names.size());++i)if(value==path_names[i])return i;
  return 0;
@@ -263,7 +263,7 @@ int main(int argc,char** argv){
    if(hotkey.enabled()&&target){
     predicted=tracker.update(target->center_x(),target->center_y(),dt);
     const float error_x=target->center_x()-frame.width*0.5F,error_y=target->center_y()-frame.height*0.5F;
-    if(mrzh::uses_budget(path))budget=mrzh::SentMotion::Budget{row.ready,{error_x,error_y}};
+    if(mrzh::uses_budget(path))budget=mrzh::SentMotion::Budget{row.ready,{error_x,error_y},path==mrzh::AimmyPath::close_range};
     if(mrzh::uses_feedback(path))
       row.unseen=mouse_output.unseen(row.ready);
     const int jitter=std::clamp(active.mouse_jitter,0,15);

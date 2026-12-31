@@ -68,7 +68,7 @@ static int closed_loop(float y_scale){
     const SentMotion::XY e{float(x),float(y)};
     const auto raw=controller.output(e[0],e[1],float(dt*.001),0,0,history.unseen(tick(ready)),y_scale);
     const auto requested=output.step(raw[0],raw[1],1,200);
-    const auto result=uses_budget(path)?history.limit({tick(ready),e},requested):requested;
+    const auto result=uses_budget(path)?history.limit({tick(ready),e,path==AimmyPath::close_range},requested):requested;
     if(result[0]||result[1])history.record(tick(sent),result);
     if(logged!=result)changes.push_back({sent,{logged[0]-result[0],logged[1]-result[1]}});
     std::cout<<x<<' '<<y<<' '<<result[0]<<' '<<result[1]<<' '<<(requested!=result)<<'\n';
