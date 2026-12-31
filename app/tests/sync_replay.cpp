@@ -5,12 +5,33 @@
 #include <iostream>
 #include <numeric>
 #include <vector>
+#include <string_view>
 
 // Closed loop, no OS input. Run both controllers against the same target,
 // manual movement and simulated camera, not the output from the other run.
-int main(){
+int main(int argc,char** argv){
   using namespace mrzh;
   using namespace std::chrono;
+  // Replay only observed points and camera increments, without generating
+  // inputs. This measures extrapolation error, not a new closed-loop run.
+  if(argc==2 && std::string_view(argv[1])=="--observe"){
+    std::ios::sync_with_stdio(false);std::cin.tie(nullptr);
+    SyncTrack track;
+    MotionHints hints;
+    SentMotion::XY camera{};
+    int restart,gap,held,fresh;
+    double ms;float x,y,cx,cy;
+    while(std::cin>>restart>>ms>>x>>y>>cx>>cy>>gap>>held>>fresh){
+      if(restart){track.reset();camera={};hints={};}
+      const auto now=SentMotion::Time{}+microseconds(std::llround(ms*1000));
+      camera[0]+=cx;camera[1]+=cy;
+      SyncFrame z;z.automatic.visible=camera;z.keys=hints.sample(held,now);z.fresh=fresh!=0;
+      Detection d{x,y,x,y,1.f,1,BadgeCenters{0,0,gap,0}};
+      track.update({d},{},1,true,112,now,50,z);
+      std::cout<<z.state<<' '<<z.lead[0]<<' '<<z.lead[1]<<' '<<z.key_cut[0]<<' '<<z.key_cut[1]<<'\n';
+    }
+    return std::cin.eof()?0:1;
+  }
   for(int scene=0;scene<6;++scene)for(bool sync:{false,true}){
     AimmyPointerMotion controller(sync?AimmyPath::sync:AimmyPath::rapid,.68f,true,1,4,2);
     SentMotion hand,automatic;

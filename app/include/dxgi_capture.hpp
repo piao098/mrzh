@@ -19,6 +19,7 @@ struct Frame {
   double acquire_ms{}, copy_submit_ms{}, map_wait_ms{}, row_copy_ms{};
   std::uint64_t capture_sequence{}, capture_skipped{};
   unsigned capture_timeouts{};
+  std::uint64_t desktop_sequence{};
 };
 struct CaptureMargin {
   int x{}, y{}; // per side, expressed in 1440p pixels
@@ -44,6 +45,7 @@ class DxgiCapture {
   [[nodiscard]] int capture_height() const{return height_;}
  private:
   void initialize();
+  std::uint64_t desktop_sequence_{};
   Microsoft::WRL::ComPtr<ID3D11Device> device_;
   Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
   Microsoft::WRL::ComPtr<IDXGIOutputDuplication> duplication_;

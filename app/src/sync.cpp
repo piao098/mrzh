@@ -7,6 +7,16 @@ namespace {
 float ms(SyncTrack::Time a,SyncTrack::Time b){return std::chrono::duration<float,std::milli>(a-b).count();}
 float gap(const Detection& d){return d.badges?float(d.badges->blue_x-d.badges->red_x):0.f;}
 }
+MotionKeys MotionHints::sample(unsigned held,SentMotion::Time now){
+  MotionKeys k{held,held & ~previous_};
+  // AD start, stop and switch; jump/dash only on the physical down edge.
+  if(((held^previous_)&(k.left|k.right)) || (k.pressed&k.dash))changed_[0]=now;
+  if(k.pressed&(k.jump|k.dash))changed_[1]=now;
+  previous_=held;
+  for(int a=0;a<2;++a)if(changed_[a])
+    k.hint[a]=std::clamp((96.f-ms(now,*changed_[a]))/64.f,0.f,1.f);
+  return k;
+}
 SyncFrame::XY SyncFrame::drive(AimmyPointerMotion& controller,SentMotion::Response response,float dt,float y_scale) const{
   const auto credit=pending();
   XY correction=command,remaining=credit,feed{};
@@ -29,6 +39,7 @@ SyncFrame::XY SyncFrame::drive(AimmyPointerMotion& controller,SentMotion::Respon
 }
 std::optional<Detection> SyncTrack::update(const std::vector<Detection>& points,XY center,
     int preferred,bool lock,float radius,Time ready,float delay,SyncFrame& row){
+  if(!row.fresh){row.state=SyncFrame::repeated;return {};}
   XY camera{};
   for(int a=0;a<2;++a)camera[a]=row.hand.visible[a]+row.automatic.visible[a];
   row.age_ms=last_?ms(ready,last_time_):0.f;
@@ -36,7 +47,9 @@ std::optional<Detection> SyncTrack::update(const std::vector<Detection>& points,
   std::optional<Detection> selected;
   if(last_ && lock){
     for(int a=0;a<2;++a)row.camera[a]=camera[a]-last_camera_[a];
-    const float ahead=std::min(row.age_ms,32.f);
+    // A longer observation gap already grows the search radius. Do not also
+    // shift its centre far away on the strength of a single fast sample.
+    const float ahead=std::min(row.age_ms,10.f);
     const float x=last_->center_x()+velocity_[0]*ahead-row.camera[0];
     const float y=last_->center_y()+velocity_[1]*ahead-row.camera[1];
     const float reach=std::min(radius,38.f+1.65f*row.age_ms);
@@ -60,9 +73,12 @@ std::optional<Detection> SyncTrack::update(const std::vector<Detection>& points,
   const XY error{selected->center_x()-center[0],selected->center_y()-center[1]};
   const XY world{error[0]+camera[0],error[1]+camera[1]};
   row.state=!last_?SyncFrame::acquired:missing_?SyncFrame::resumed:SyncFrame::continued;
-  if(!last_ || missing_ || row.age_ms>28.f || !lock){count_=0;velocity_={};}
+  // Badge separation is a proxy for apparent size, not metric depth.
+  row.near_factor=std::clamp((gap(*selected)-300.f)/140.f,0.f,1.f);
+  if(!last_ || missing_ || row.age_ms>48.f || !lock){count_=0;velocity_={};}
   // Compare the two halves of a short time window. An inconsistent axis
   // loses its lead immediately; no synthetic position enters the history.
+  velocity_={};
   if(count_>=2){
     int first=count_-2;
     while(first>0 && ms(ready,samples_[first].t)<24.f)--first;
@@ -85,7 +101,23 @@ std::optional<Detection> SyncTrack::update(const std::vector<Detection>& points,
         velocity_[a]=turn?0.f:std::clamp(v,-3.f,3.f)*consistency*signal;
         // Only sustained, consistent motion earns the full delay window.
         const float steady=std::clamp((consistency-.65f)/.30f,0.f,1.f)*std::clamp((span-14.f)/10.f,0.f,1.f);
-        row.lead[a]=std::clamp(velocity_[a]*(std::min(delay,48.f)*(.45f+.55f*steady)+std::min(row.age_ms,10.f)),-40.f,40.f);
+        // Compare the latest displacement with the earlier trend. Ignore
+        // subpixel/rounding noise. A hint only shortens extrapolation; it
+        // cannot change identity, velocity history or position feedback.
+        const float discrepancy=std::abs(last_step-v0*row.age_ms);
+        const float surprise=std::clamp((discrepancy-4.f)/8.f,0.f,1.f);
+        // Only brake an old prediction that is outrunning the observation.
+        // Acceleration and reversals already have their own visual response.
+        const float slower=std::clamp((std::abs(v0*row.age_ms)-std::abs(last_step)-4.f)/8.f,0.f,1.f);
+        if(velocity_[a]!=0)row.key_cut[a]=.30f*row.keys.hint[a]*slower;
+        const float reliability=steady*(1.f-surprise);
+        row.confidence[a]=turn?0.f:consistency*signal*(1.f-row.key_cut[a]);
+        const float horizon=std::min(delay,48.f)*(.45f+.55f*steady)+std::min(row.age_ms,10.f);
+        // Suppress unreliable large leads, not small corrections on a noisy
+        // but coherent path. A steady 500 px/s track needs ~29 px at 58 ms.
+        const float risk=std::max(surprise,std::clamp((std::abs(velocity_[a])*horizon-26.f)/14.f,0.f,1.f));
+        const float scale=1.f-(.35f+.25f*row.near_factor)*(1.f-reliability)*risk;
+        row.lead[a]=std::clamp(velocity_[a]*horizon,-40.f,40.f)*scale*(1.f-row.key_cut[a]);
       }
     }
   }

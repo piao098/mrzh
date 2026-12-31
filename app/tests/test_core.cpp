@@ -48,6 +48,51 @@ int main(){
       if(!i)assert(automatic.limit(z.budget(t,{}),{30,0})[0]==0);
     }
     assert(z.command[0]==0 && z.pending()[0]==0);
+    MotionHints hints;
+    using K=MotionKeys;
+    assert(hints.sample(K::jump,now).hint==SentMotion::XY({0,1}));
+    assert(hints.sample(K::jump,now+milliseconds(120)).hint==SentMotion::XY{});
+    assert(hints.sample(K::dash,now+milliseconds(128)).hint==SentMotion::XY({1,1}));
+    assert(hints.sample(K::dash,now+milliseconds(240)).pressed==0);
+    assert(hints.sample(K::left,now+milliseconds(248)).hint==SentMotion::XY({1,0}));
+    assert(hints.sample(K::right,now+milliseconds(256)).hint==SentMotion::XY({1,0}));
+    // Real drift stays constant despite alternating key states and pointer-only grabs.
+    SyncTrack reference,with_keys;
+    hints={};
+    int events=0;
+    for(int i=0;i<1000;++i){
+      const auto t=now+milliseconds(8*i);
+      const unsigned held=((i/5)%2?K::right:K::left)|(i%7==0?K::jump:0)|(i%11==0?K::dash:0);
+      SyncFrame plain,active;
+      active.keys=hints.sample(held,t);
+      events+=active.keys.pressed!=0;
+      const auto d=point(i*4.f,445);
+      assert(reference.update({d},{},1,true,112,t,50,plain));
+      assert(with_keys.update({d},{},1,true,112,t,50,active));
+      assert(active.state==(i?SyncFrame::continued:SyncFrame::acquired));
+      assert(active.lead==plain.lead && active.command==plain.command && active.key_cut==SentMotion::XY{});
+      SyncFrame repeat;repeat.fresh=false;
+      assert(!with_keys.update({point(-999)},{},1,true,112,t+milliseconds(4),50,repeat));
+      assert(repeat.state==SyncFrame::repeated);
+    }
+    std::cout<<"1000 fresh + 1000 repeats, key edge frames="<<events<<", lock interruptions=0, command differences=0\n";
+    for(auto key:{K::left,K::jump,K::dash}){
+      SyncTrack clean,assisted;
+      for(int i=0;i<12;++i){
+        const auto t=now+milliseconds(8*i);
+        float x=8.f*i-std::max(i-6,0)*6.f;
+        Detection d{x,x,x,x,1,1,BadgeCenters{0,0,445,0}};
+        SyncFrame a,b;b.keys=MotionHints{}.sample(key,t);
+        assert(clean.update({d},{},1,true,112,t,50,a));
+        assert(assisted.update({d},{},1,true,112,t,50,b));
+        assert(a.velocity==b.velocity && a.state==b.state);
+        for(int axis=0;axis<2;++axis){
+          const bool affected=key==K::dash || key==(axis?K::jump:K::left);
+          if(i==7 && affected)assert(b.lead[axis]<a.lead[axis] && b.lead[axis]>=.699f*a.lead[axis]);
+          if(!affected || i==11)assert(a.lead[axis]==b.lead[axis]);
+        }
+      }
+    }
     std::cout<<"sync: foreground motion accounting, reversal, occlusion and ambiguity passed\n";
   }
   {

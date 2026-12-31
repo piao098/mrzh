@@ -17,6 +17,11 @@ def fit(rows):
     invalid = np.cumsum(data[:, 8] < .5)
     valid = ((t-t[start] >= 18) & (t-t[start] <= 45) &
              (invalid[end] == invalid[start]) & (t > t[0]+180))
+    if data.shape[1] > 9:
+        # Ignore movement and its tail in calibration only, never in tracking.
+        busy = np.cumsum(data[:, 9] != 0)
+        before = np.searchsorted(t, t[start]-400)
+        valid &= busy[end] == np.r_[0, busy][before]
     # Exclude windows with activity from the other source, including its delay tail.
     left = np.maximum(0, np.searchsorted(read, t[start]-130)-1)
     right = np.maximum(0, np.searchsorted(read, t, side='right')-1)
@@ -74,7 +79,7 @@ class Session:
         self.screen = np.zeros(2)
         self.window = cv.createHanningWindow((320, 320), cv.CV_32F)
 
-    def sample(self, pixels, width, height, ready, read, hx, hy, ax, ay):
+    def sample(self, pixels, width, height, ready, read, hx, hy, ax, ay, motion=0):
         frame = np.frombuffer(pixels, np.uint8).reshape(height, width, 4)
         small = cv.resize(frame, (320, 320), interpolation=cv.INTER_AREA)
         gray = cv.cvtColor(small, cv.COLOR_BGRA2GRAY).astype(np.float32)
@@ -86,12 +91,12 @@ class Session:
             else:
                 quality = 0.
         self.previous = gray
-        self.rows.append([ready, read, hx, hy, ax, ay, *self.screen, quality])
+        self.rows.append([ready, read, hx, hy, ax, ay, *self.screen, quality, motion])
 
     def finish(self):
         path = self.folder / f'calibration-{int(self.rows[0][0])}.csv'
         with path.open('w', newline='') as file:
             writer = csv.writer(file)
-            writer.writerow('ready_ms,read_ms,hand_x,hand_y,auto_x,auto_y,scene_x,scene_y,quality'.split(','))
+            writer.writerow('ready_ms,read_ms,hand_x,hand_y,auto_x,auto_y,scene_x,scene_y,quality,motion'.split(','))
             writer.writerows(self.rows)
         return tuple(map(float, fit(self.rows).ravel()))

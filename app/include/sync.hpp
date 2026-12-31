@@ -6,17 +6,34 @@ namespace mrzh {
 struct Camera {
   SentMotion::Response hand,automatic;
 };
+// Physical key state only. A key transition can qualify an observed change,
+// never create a displacement or reset the track.
+struct MotionKeys {
+  enum : unsigned { left=1, right=2, jump=4, dash=8 };
+  unsigned held{},pressed{};
+  SentMotion::XY hint{};
+};
+class MotionHints {
+ public:
+  MotionKeys sample(unsigned held,SentMotion::Time now);
+ private:
+  unsigned previous_{};
+  std::array<std::optional<SentMotion::Time>,2> changed_{};
+};
 struct SyncFrame {
   using XY=SentMotion::XY;
   SentMotion::Sample hand,automatic;
   XY camera{},velocity{},lead{},command{};
-  float age_ms{};
+  MotionKeys keys{};
+  XY confidence{},key_cut{};
+  float age_ms{},near_factor{};
+  bool fresh{true};
   SentMotion::XY pending() const{return {automatic.pending[0]+hand.pending[0],automatic.pending[1]+hand.pending[1]};}
   SentMotion::Budget budget(SentMotion::Time ready,SentMotion::Response response) const{
     return {ready,command,true,response,hand.pending,lead,true};
   }
   XY drive(AimmyPointerMotion& controller,SentMotion::Response response,float dt,float y_scale) const;
-  enum State { idle, acquired, continued, holding, resumed, ambiguous } state{};
+  enum State { idle, acquired, continued, holding, resumed, ambiguous, repeated } state{};
 };
 // All positions are in crop pixels. Velocity is in pixels/ms; camera is the
 // estimated movement already visible since the previous accepted observation.

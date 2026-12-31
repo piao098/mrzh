@@ -19,5 +19,9 @@ class CalibrationTest(unittest.TestCase):
         actual = fit(rows)
         np.testing.assert_allclose(actual[:, :2], [[.72,.85],[.44,.60]], atol=.02)
         np.testing.assert_allclose(actual[:, 2:], [[44,20],[56,20]], atol=2)
+        moving = np.column_stack([rows, (t >= 7400).astype(float)])
+        filtered = fit(moving)
+        np.testing.assert_allclose(filtered[0], actual[0])
+        self.assertFalse(filtered[1].any())
         rows[:, 4:6] = rows[:, 2:4]  # indistinguishable inputs
         self.assertFalse(fit(rows).any())

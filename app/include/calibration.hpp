@@ -10,7 +10,7 @@ class Calibration {
   using Time=SentMotion::Time;
   Config& config;
   Time start{};
-  bool active{};
+  bool active{},program{};
   void load(const std::string& key,SentMotion::Response& r){
     const auto get=[&](const char* suffix,float fallback,float low,float high){
       const float v=config.get_float("camera",key+suffix,fallback);
@@ -30,11 +30,12 @@ class Calibration {
   void stop(PairDetector& pair,PreviewWindow& panel,const wchar_t* message){
     active=false;pair.calibration_cancel();panel.calibration_status(message,false);
   }
-  void button(PairDetector& pair,PreviewWindow& panel,const std::string& folder){
+  void button(PairDetector& pair,PreviewWindow& panel,const std::string& folder,bool automatic){
     if(active){stop(pair,panel,L"已取消标定，保留原值");return;}
     if(folder.empty()){panel.calibration_status(L"无法创建标定记录",false);return;}
-    pair.calibration_start(folder);start={};active=true;
-    panel.calibration_status(L"请切回游戏，朝静物左右、上下\n来回移动鼠标，共 15 秒",true);
+    if(!panel.raw_available()){panel.calibration_status(L"物理鼠标未接入，无法区分两路输入",false);return;}
+    pair.calibration_start(folder);start={};active=true;program=automatic;remaining=0;
+    panel.calibration_status(program?L"切回游戏开启辅瞄，站定不动鼠标\n跟随移动目标，采集 30 秒":L"请切回游戏，朝静物左右、上下\n来回移动鼠标，共 15 秒",true);
   }
   bool process(PairDetector& pair,PreviewWindow& panel,const Frame& frame,Time ready,Time read,
                const SyncFrame& row,const std::function<void()>& persist){
@@ -42,9 +43,14 @@ class Calibration {
     const auto ms=[](Time t){return std::chrono::duration<double,std::milli>(t.time_since_epoch()).count();};
     const double elapsed=ms(ready)-ms(start);
     pair.calibration_sample(frame,ms(ready),ms(read),row);
-    if(elapsed<15000){
-      const int left=15-int(elapsed/1000);
-      if(left!=remaining){remaining=left;panel.calibration_status(L"朝静物左右、上下移动\n剩余 "+std::to_wstring(left)+L" 秒",true);}
+    const int seconds=program?30:15;
+    if(elapsed<seconds*1000){
+      const int left=seconds-int(elapsed/1000);
+      if(left!=remaining){
+        remaining=left;
+        const std::wstring tip=program?L"开启辅瞄，站定不动鼠标跟随目标":L"朝静物左右、上下移动鼠标";
+        panel.calibration_status(tip+L"\n剩余 "+std::to_wstring(left)+L" 秒",true);
+      }
       return false;
     }
     const auto fit=pair.calibration_finish();
@@ -62,7 +68,8 @@ class Calibration {
       next.set("camera",key+"_ms",std::to_string(r.delay_ms));
       next.set("camera",key+"_width",std::to_string(r.spread_ms));
     };
-    apply(0,"hand",L" 手动",candidate.hand);apply(4,"auto",L" 程序",candidate.automatic);
+    if(program)apply(4,"auto",L" 程序",candidate.automatic);
+    else apply(0,"hand",L" 手动",candidate.hand);
     if(!changed.empty()){
       std::swap(next,config);
       try{persist();}catch(...){std::swap(next,config);throw;}

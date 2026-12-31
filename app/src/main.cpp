@@ -150,6 +150,9 @@ int main(int argc,char** argv){
   mrzh::AimmyPointerMotion controller(movement_path(active.movement_path),active.aimmy_sensitivity,active.ema_enabled,active.ema_smoothing,active.exponential_edge_boost,active.exponential_min_speed);std::mt19937 jitter_rng(std::random_device{}());
   mrzh::KalmanTracker tracker(active.process_noise,active.measurement_noise);mrzh::TargetLock target_lock;
   mrzh::SyncTrack sync;
+  mrzh::MotionHints hints;
+  std::optional<std::uint64_t> last_desktop;
+  std::vector<mrzh::Detection> detections;
   mrzh::Calibration calibration(config);
   const auto& camera=calibration.camera;
   HWND active_game{};
@@ -239,9 +242,13 @@ int main(int argc,char** argv){
     mouse_output.reset();target_lock.reset();sync.reset();tracker.reset();
     mouse_diagnostic_log("movement_path="+movement_path_name(active.movement_path));
    }
-   if(preview && pair && preview->consume_calibration()){
-    try{calibration.button(*pair,*preview,trace.directory().string());}
-    catch(const std::exception& e){calibration_error(e);}
+   if(preview && pair){
+    if(auto request=preview->consume_calibration()){
+     try{
+      calibration.button(*pair,*preview,trace.directory().string(),*request);
+      if(calibration.running())runtime_log(*request?"calibration started auto":"calibration started hand");
+     }catch(const std::exception& e){calibration_error(e);}
+    }
    }
    if(overlay&&active.overlay_enabled&&std::chrono::steady_clock::now()>=next_order_check){
     next_order_check=std::chrono::steady_clock::now()+std::chrono::milliseconds(250);
@@ -267,12 +274,15 @@ int main(int argc,char** argv){
    if(!dump_frame_path.empty()&&!frame_dumped){save_bmp(frame,dump_frame_path);frame_dumped=true;std::cout<<"captured_frame="<<std::filesystem::absolute(dump_frame_path).string()<<'\n';}
    const auto now=std::chrono::steady_clock::now();const float dt=std::chrono::duration<float>(now-previous).count();previous=now;double inference_ms=0;
    pair_focus=focus_size();
-   auto detections=paired?pair->infer(frame,capture.desktop_height(),active.confidence,active.iou,inference_ms,pair_focus,&row.stats)
+   const auto path=movement_path(active.movement_path);
+   const bool dual=paired&&path==mrzh::AimmyPath::sync;
+   row.desktop_sequence=frame.desktop_sequence;
+   row.sync.fresh=!dual || !last_desktop || *last_desktop!=frame.desktop_sequence;
+   if(dual)last_desktop=frame.desktop_sequence;else last_desktop.reset();
+   if(row.sync.fresh)detections=paired?pair->infer(frame,capture.desktop_height(),active.confidence,active.iou,inference_ms,pair_focus,&row.stats)
                          :person->infer(frame,inference_ms);
    // Apply taps and emergency stops observed during inference before output.
    refresh_input();
-   const auto path=movement_path(active.movement_path);
-   const bool dual=paired&&path==mrzh::AimmyPath::sync;
    const bool output_armed=preview&&preview->output_armed();
    if(preview && paired){
     HWND fg=GetForegroundWindow();
@@ -280,11 +290,17 @@ int main(int argc,char** argv){
       HWND next=mrzh::matches_game(fg,game_exe,game_class)?fg:nullptr;
       if(next!=active_game){
         if(active_game && calibration.running())calibration.stop(*pair,*preview,L"已离开游戏，标定取消");
-        active_game=next;sync.reset();target_lock.reset();tracker.reset();controller.reset();mouse_output.reset();
+        hints={};active_game=next;sync.reset();target_lock.reset();tracker.reset();controller.reset();mouse_output.reset();
       }
     }
     preview->read_mouse((dual||calibration.running())?active_game:nullptr);
     if(active_game && (dual||calibration.running())){
+      if(!hotkey.capturing()){
+        using K=mrzh::MotionKeys;
+        const unsigned held=(hotkey.down('A')?K::left:0u)|(hotkey.down('D')?K::right:0u)|
+          (hotkey.down(VK_SPACE)?K::jump:0u)|(hotkey.down(VK_CAPITAL)?K::dash:0u);
+        row.sync.keys=hints.sample(held,row.ready);
+      }else hints={};
       row.sync.hand=preview->hand.sample(row.ready,camera.hand);
       row.sync.automatic=mouse_output.sample(row.ready,camera.automatic);
     }
@@ -309,17 +325,19 @@ int main(int argc,char** argv){
     }else if(mrzh::uses_feedback(path))row.unseen=mouse_output.unseen(row.ready);
     const int jitter=std::clamp(active.mouse_jitter,0,15);
     std::uniform_int_distribution<int> random_jitter(-jitter,jitter);
-    const auto movement=dual?row.sync.drive(controller,camera.automatic,dt,active.y_rate_multiplier):controller.output(error_x,error_y,dt,random_jitter(jitter_rng),random_jitter(jitter_rng),row.unseen,active.y_rate_multiplier);
+    const float observation_dt=row.sync.state==mrzh::SyncFrame::continued?row.sync.age_ms*.001f:dt;
+    const auto movement=dual?row.sync.drive(controller,camera.automatic,observation_dt,active.y_rate_multiplier):controller.output(error_x,error_y,dt,random_jitter(jitter_rng),random_jitter(jitter_rng),row.unseen,active.y_rate_multiplier);
     control_x=movement[0];
     control_y=movement[1];
-   }else if(!target||dual){tracker.reset();controller.reset();}
+   }else if(row.sync.fresh&&(!target||dual)){tracker.reset();controller.reset();}
    mrzh::MouseMoveResult move_result=mrzh::MouseMoveResult::idle;
    row.decision=std::chrono::steady_clock::now();
    row.frame=static_cast<std::uint64_t>(frames)+1;
    row.aim=hotkey.enabled();row.armed=output_armed;
    if(output_armed&&row.aim&&target&&(!dual||active_game))
     move_result=mouse_output.move(control_x,control_y,row.frame,&row.sequence,budget);
-   else mouse_output.reset(output_armed&&row.aim&&mrzh::uses_budget(path));
+   else if(row.sync.fresh||!output_armed||!row.aim||!active_game)
+    mouse_output.reset(output_armed&&row.aim&&mrzh::uses_budget(path));
    row.dt_ms=dt*1000.;row.inference_ms=inference_ms;row.timeouts=latest_capture?frame.capture_timeouts:timeouts;timeouts=0;
    row.accumulated=frame.accumulated;row.capture_skipped=frame.capture_skipped;row.present_age_ms=frame.present_age_ms;
    row.acquire_ms=frame.acquire_ms;row.copy_submit_ms=frame.copy_submit_ms;
@@ -329,21 +347,21 @@ int main(int argc,char** argv){
    row.detections=static_cast<int>(detections.size());row.target=target;
    row.control_x=control_x;row.control_y=control_y;row.settings=active;
    trace.record(row);
-   if(calibration.running() && active_game){
+   if(calibration.running() && active_game && row.sync.fresh){
     try{
       if(calibration.process(*pair,*preview,frame,row.ready,input_read,row.sync,persist)){
         sync.reset();controller.reset();tracker.reset();runtime_log("calibration ended "+calibration.settings());
       }
     }catch(const std::exception& e){calibration_error(e);}
    }
-   if(preview){mouse_diagnostic.record(hotkey.enabled(),output_armed,detections,target,control_x,control_y,move_result,mouse_output);if(now-diagnostic_previous>=std::chrono::seconds(1)){mouse_diagnostic_log(mouse_diagnostic.summary());mouse_diagnostic.reset(mouse_output);diagnostic_previous=now;}}
-   if(preview&&now-visual_refresh_previous>=std::chrono::milliseconds(33)){
+   if(preview&&row.sync.fresh){mouse_diagnostic.record(hotkey.enabled(),output_armed,detections,target,control_x,control_y,move_result,mouse_output);if(now-diagnostic_previous>=std::chrono::seconds(1)){mouse_diagnostic_log(mouse_diagnostic.summary());mouse_diagnostic.reset(mouse_output);diagnostic_previous=now;}}
+   if(preview&&row.sync.fresh&&now-visual_refresh_previous>=std::chrono::milliseconds(33)){
     visual_refresh_previous=now;
     const auto output_state=mouse_output.snapshot();
     if(!output_armed)preview->set_output_status(L"真实输入：关（F12 紧急停止）",true);else if(!hotkey.enabled())preview->set_output_status(L"真实输入：已就绪，等待开启辅瞄",false);else if(!target)preview->set_output_status(L"真实输入：已就绪，等待识别目标",false);else if(output_state.last_error==ERROR_NOT_FOUND&&!output_state.pending)preview->set_output_status(L"真实输入：未找到 "+wide(input_executable)+L" 游戏窗口",true);else if(output_state.last_error==ERROR_NOT_READY&&!output_state.pending)preview->set_output_status(L"真实输入：请先切回游戏前台",true);else if(output_state.failed_count>0&&output_state.last_send_count==0&&!output_state.pending)preview->set_output_status(L"真实输入：发送失败，请尝试管理员运行",true);else preview->set_output_status(L"真实输入：工作中（F12 紧急停止）",false);
    }
    ++frames;const int print_every=config.get_int("display","print_every",30);if(frames==1||frames%print_every==0)std::cout<<"frame="<<frames<<" aim="<<(hotkey.enabled()?"on":"off")<<" detections="<<detections.size()<<" inference_ms="<<inference_ms<<" control="<<control_x<<','<<control_y<<" aimmy_sensitivity="<<active.aimmy_sensitivity<<" ema="<<(active.ema_enabled?"on":"off")<<'\n';
-   if(now-visual_refresh_previous<std::chrono::milliseconds(1)){
+   if(row.sync.fresh&&now-visual_refresh_previous<std::chrono::milliseconds(1)){
     if(preview)preview->update(frame,detections,target,predicted,control_x,control_y,inference_ms,provider);
     if(overlay){const auto sent=mouse_output.last_delta();overlay->update(detections,target,predicted,hotkey.enabled(),control_x,control_y,active.aimmy_sensitivity,active.ema_smoothing,active.ema_enabled,sent[0],sent[1],inference_ms);}
    }

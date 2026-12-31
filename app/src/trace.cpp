@@ -32,7 +32,7 @@ Trace::Trace(const std::filesystem::path& root){
            "left,top,width,height,focus,red_candidates,blue_searches,blue_matches,outside_focus,detections,"
            "class_id,score,x,y,error_x,error_y,red_x,red_y,red_score,red_d,blue_x,blue_y,blue_score,blue_d,"
            "aim,armed,control_x,control_y,reason,threshold1,threshold2,path,sensitivity,ema,smoothing,boost,"
-           "floor,y_scale,cap,jitter,lock_radius,single_lock,preferred_class,unseen_x,unseen_y,residual_x,residual_y,focus_height,lock_state,lock_ms,hand_x,hand_y,auto_x,auto_y,hand_pending_x,hand_pending_y,auto_pending_x,auto_pending_y,camera_x,camera_y,velocity_x,velocity_y,lead_x,lead_y,command_x,command_y\n"<<std::fixed<<std::setprecision(4);
+           "floor,y_scale,cap,jitter,lock_radius,single_lock,preferred_class,unseen_x,unseen_y,residual_x,residual_y,focus_height,lock_state,lock_ms,hand_x,hand_y,auto_x,auto_y,hand_pending_x,hand_pending_y,auto_pending_x,auto_pending_y,camera_x,camera_y,velocity_x,velocity_y,lead_x,lead_y,command_x,command_y,desktop_seq,fresh,held,pressed,hint_x,hint_y,confidence_x,confidence_y,key_cut_x,key_cut_y,near_factor\n"<<std::fixed<<std::setprecision(4);
   moves_<<"frame,sequence,local_time,requested_ms,send_ms,completed_ms,elapsed_ms,requested_x,requested_y,"
           "sent_x,sent_y,status,send_count,error\n"<<std::fixed<<std::setprecision(4);
   pending_.reserve(capacity);
@@ -93,7 +93,7 @@ void Trace::write(const FrameTrace& f){
     frames_<<b.red_x<<','<<b.red_y<<','<<b.red_score<<','<<b.red_diameter<<','
            <<b.blue_x<<','<<b.blue_y<<','<<b.blue_score<<','<<b.blue_diameter<<',';
   }else frames_<<",,,,,,,,";
-  const auto reason=!f.aim?"off":!f.armed?"disarmed":!f.detections?"no_detection":
+  const auto reason=!f.sync.fresh?"repeat":!f.aim?"off":!f.armed?"disarmed":!f.detections?"no_detection":
                     !f.target?"no_lock":!f.sequence?"zero_step":"queued";
   frames_<<f.aim<<','<<f.armed<<','<<f.control_x<<','<<f.control_y<<','<<reason<<','
          <<s.confidence<<','<<s.iou<<','<<s.movement_path<<','<<s.aimmy_sensitivity<<','<<s.ema_enabled<<','
@@ -109,7 +109,9 @@ void Trace::write(const FrameTrace& f){
   frames_<<','<<f.focus_height<<','<<z.state<<','<<z.age_ms;
   const auto pair=[this](const auto& xy){frames_<<','<<xy[0]<<','<<xy[1];};
   pair(z.hand.counts);pair(z.automatic.counts);pair(z.hand.pending);pair(z.automatic.pending);
-  pair(z.camera);pair(z.velocity);pair(z.lead);pair(z.command);frames_<<'\n';
+  pair(z.camera);pair(z.velocity);pair(z.lead);pair(z.command);
+  frames_<<','<<f.desktop_sequence<<','<<z.fresh<<','<<z.keys.held<<','<<z.keys.pressed;
+  pair(z.keys.hint);pair(z.confidence);pair(z.key_cut);frames_<<','<<z.near_factor<<'\n';
 }
 
 void Trace::write(const MouseOutputEvent& e){

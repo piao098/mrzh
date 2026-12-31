@@ -116,8 +116,8 @@ void PairDetector::calibration_sample(const Frame& frame,double ready,double rea
   auto* pixels=reinterpret_cast<char*>(const_cast<std::uint8_t*>(frame.bgra.data()));
   Object buffer(PyMemoryView_FromMemory(pixels,static_cast<Py_ssize_t>(frame.bgra.size()),PyBUF_READ));
   if(!buffer)failure("camera buffer");
-  Object result(PyObject_CallMethod(state_->calibration.get(),"sample","OiiddLLLL",buffer.get(),frame.width,frame.height,
-    ready,read,z.hand.counts[0],z.hand.counts[1],z.automatic.counts[0],z.automatic.counts[1]));
+  Object result(PyObject_CallMethod(state_->calibration.get(),"sample","OiiddLLLLI",buffer.get(),frame.width,frame.height,
+    ready,read,z.hand.counts[0],z.hand.counts[1],z.automatic.counts[0],z.automatic.counts[1],z.keys.held|z.keys.pressed));
   if(!result)failure("camera sample");
 }
 std::array<float,8> PairDetector::calibration_finish(){

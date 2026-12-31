@@ -65,6 +65,9 @@ CaptureResult DxgiCapture::grab(Frame& frame,int timeout_ms,std::string& error){
   frame.row_copy_ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-row_copy_start).count();
   context_->Unmap(staging_.Get(),0);duplication_->ReleaseFrame();
   frame.accumulated=info.AccumulatedFrames;
+  // A pointer-only grab can replace an unseen desktop update in LatestCapture.
+  if(info.AccumulatedFrames || info.LastPresentTime.QuadPart)++desktop_sequence_;
+  frame.desktop_sequence=desktop_sequence_;
   frame.capture_sequence=0;frame.capture_skipped=0;frame.capture_timeouts=0;
   LARGE_INTEGER ticks{},frequency{};
   frame.present_age_ms=-1;

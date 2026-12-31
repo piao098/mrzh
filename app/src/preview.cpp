@@ -9,7 +9,7 @@
 #include <string>
 namespace mrzh {
 namespace {
-constexpr int kCalibrate=2009,kPanelWidth=360,kSaveButton=2001,kResetButton=2002,kClassCombo=2003,kBindButton=2004,kOutputEnable=2005,kOverlayEnable=2006,kPathCombo=2007,kEmaEnable=2008,kFirstSlider=2100;
+constexpr int kAutoCalibrate=2010,kCalibrate=2009,kPanelWidth=360,kSaveButton=2001,kResetButton=2002,kClassCombo=2003,kBindButton=2004,kOutputEnable=2005,kOverlayEnable=2006,kPathCombo=2007,kEmaEnable=2008,kFirstSlider=2100;
 std::wstring value_text(const wchar_t* name,double value,int precision){std::wostringstream stream;stream<<name<<L": "<<std::fixed<<std::setprecision(precision)<<value;return stream.str();}
 }
 PreviewWindow::PreviewWindow(int width,int height,int window_x,int window_y,const PanelSettings& initial,bool paired):preview_width_(width),preview_height_(height),lock_radius_(initial.lock_radius),single_target_lock_(initial.single_target_lock),paired_(paired){
@@ -60,8 +60,9 @@ PreviewWindow::PreviewWindow(int width,int height,int window_x,int window_y,cons
   CreateWindowW(L"BUTTON",L"重置跟踪",WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON,panel_x+160,y,145,34,window_,reinterpret_cast<HMENU>(static_cast<INT_PTR>(kResetButton)),GetModuleHandleW(nullptr),nullptr);
   if(paired_){
     y+=40;
-    calibrate_=CreateWindowW(L"BUTTON",L"标定镜头",WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON,panel_x,y,95,34,window_,reinterpret_cast<HMENU>(static_cast<INT_PTR>(kCalibrate)),GetModuleHandleW(nullptr),nullptr);
-    calibration_label_=CreateWindowW(L"STATIC",L"切回游戏，朝静物左右、上下\n来回移动鼠标，共 15 秒",WS_CHILD|WS_VISIBLE,panel_x+100,y,225,48,window_,nullptr,GetModuleHandleW(nullptr),nullptr);
+    calibrate_=CreateWindowW(L"BUTTON",L"手动标定",WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON,panel_x,y,145,34,window_,reinterpret_cast<HMENU>(static_cast<INT_PTR>(kCalibrate)),GetModuleHandleW(nullptr),nullptr);
+    auto_calibrate_=CreateWindowW(L"BUTTON",L"程序标定",WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON,panel_x+160,y,145,34,window_,reinterpret_cast<HMENU>(static_cast<INT_PTR>(kAutoCalibrate)),GetModuleHandleW(nullptr),nullptr);
+    calibration_label_=CreateWindowW(L"STATIC",L"手动：朝静物移鼠标；程序：开启辅瞄\n站定并松开鼠标，跟随移动目标",WS_CHILD|WS_VISIBLE,panel_x,y+36,325,48,window_,nullptr,GetModuleHandleW(nullptr),nullptr);
     RAWINPUTDEVICE device{1,2,RIDEV_INPUTSINK,window_};
     raw_available_=RegisterRawInputDevices(&device,1,sizeof(device))!=FALSE;
     if(!raw_available_)calibration_status(L"未接入物理鼠标，仅估计程序输出",false);
@@ -81,15 +82,16 @@ LRESULT CALLBACK PreviewWindow::window_proc(HWND window,UINT message,WPARAM wpar
       }
     }
   }
-  if(self&&message==WM_PAINT){PAINTSTRUCT ps{};HDC dc=BeginPaint(window,&ps);self->paint(dc);EndPaint(window,&ps);return 0;}if(self&&message==WM_HSCROLL){self->update_labels();return 0;}if(self&&message==WM_CTLCOLORSTATIC&&(reinterpret_cast<HWND>(lparam)==self->status_||reinterpret_cast<HWND>(lparam)==self->output_status_)){HDC dc=reinterpret_cast<HDC>(wparam);const bool output=reinterpret_cast<HWND>(lparam)==self->output_status_;SetTextColor(dc,output?(self->output_warning_?RGB(200,40,40):RGB(0,130,0)):(self->aim_enabled_?RGB(0,150,0):RGB(200,40,40)));SetBkColor(dc,GetSysColor(COLOR_BTNFACE));return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_BTNFACE));}if(self&&message==WM_COMMAND){const int id=LOWORD(wparam);if(id==kPathCombo&&HIWORD(wparam)==CBN_SELCHANGE)self->update_labels();else if(id==kCalibrate)self->calibration_request_=true;else if(id==kSaveButton)self->save_request_=true;else if(id==kResetButton)self->reset_request_=true;else if(id==kBindButton)self->bind_request_=true;return 0;}if(self&&message==WM_CLOSE){self->close_reason_=L"关闭按钮";self->open_=false;return 0;}if(self&&message==WM_DESTROY){self->open_=false;return 0;}return DefWindowProcW(window,message,wparam,lparam);}
+  if(self&&message==WM_PAINT){PAINTSTRUCT ps{};HDC dc=BeginPaint(window,&ps);self->paint(dc);EndPaint(window,&ps);return 0;}if(self&&message==WM_HSCROLL){self->update_labels();return 0;}if(self&&message==WM_CTLCOLORSTATIC&&(reinterpret_cast<HWND>(lparam)==self->status_||reinterpret_cast<HWND>(lparam)==self->output_status_)){HDC dc=reinterpret_cast<HDC>(wparam);const bool output=reinterpret_cast<HWND>(lparam)==self->output_status_;SetTextColor(dc,output?(self->output_warning_?RGB(200,40,40):RGB(0,130,0)):(self->aim_enabled_?RGB(0,150,0):RGB(200,40,40)));SetBkColor(dc,GetSysColor(COLOR_BTNFACE));return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_BTNFACE));}if(self&&message==WM_COMMAND){const int id=LOWORD(wparam);if(id==kPathCombo&&HIWORD(wparam)==CBN_SELCHANGE)self->update_labels();else if(id==kCalibrate||id==kAutoCalibrate)self->calibration_request_=(id==kAutoCalibrate);else if(id==kSaveButton)self->save_request_=true;else if(id==kResetButton)self->reset_request_=true;else if(id==kBindButton)self->bind_request_=true;return 0;}if(self&&message==WM_CLOSE){self->close_reason_=L"关闭按钮";self->open_=false;return 0;}if(self&&message==WM_DESTROY){self->open_=false;return 0;}return DefWindowProcW(window,message,wparam,lparam);}
 void PreviewWindow::read_mouse(HWND game){
   if(input_game_!=game){hand.reset();input_game_=game;}
   MSG msg{};
   while(PeekMessageW(&msg,window_,WM_INPUT,WM_INPUT,PM_REMOVE))DispatchMessageW(&msg);
 }
-bool PreviewWindow::consume_calibration(){const bool request=calibration_request_;calibration_request_=false;return request;}
+std::optional<bool> PreviewWindow::consume_calibration(){const auto request=calibration_request_;calibration_request_.reset();return request;}
 void PreviewWindow::calibration_status(const std::wstring& status,bool running){
-  SetWindowTextW(calibrate_,running?L"取消标定":L"标定镜头");
+  SetWindowTextW(calibrate_,running?L"取消标定":L"手动标定");
+  EnableWindow(auto_calibrate_,!running);
   SetWindowTextW(calibration_label_,status.c_str());
 }
 bool PreviewWindow::pump(){MSG message{};while(PeekMessageW(&message,nullptr,0,0,PM_REMOVE)){TranslateMessage(&message);DispatchMessageW(&message);}return open_;}
