@@ -25,7 +25,9 @@ class SentMotion {
     Time ready; XY error; bool close_range{};
     Response response{};
     XY hand{},follow{};
-    bool sync{};
+    bool sync{},first_observation{};
+    Response measured{};
+    XY closing{};
   };
   struct Sample { XY visible{},pending{}; std::array<long long,2> counts{}; Time last_send{}; };
   Sample sample(Time ready,Response response) const {
@@ -81,8 +83,11 @@ class SentMotion {
   // The controller already applied residual correction: intersect its request
   // with available room, don't subtract the same credit from that request.
   Counts limit(Budget budget, Counts request) const {
-    const float share=budget.close_range ? .50f+(close_share-.50f)*proximity(budget.error) : .50f;
+    // Reserve part of a large first correction for the next observation.
+    const float far_share=budget.first_observation ? .35f : .50f;
+    const float share=budget.close_range ? far_share+(close_share-far_share)*proximity(budget.error) : .50f;
     const auto used=unseen(budget.ready,budget.error,budget.response);
+    const auto observed=budget.sync ? unseen(budget.ready,budget.error,budget.measured) : used;
     const auto opposite=unseen(budget.ready,{-budget.error[0],-budget.error[1]},budget.response);
     for(int a=0;a<2;++a){
       // Ignore only a tiny counterstep while the opposite move is still
@@ -102,11 +107,13 @@ class SentMotion {
         request[a]=0;
         continue;
       }
-      const float effect=budget.response.scale[a];
+      const float guard=budget.sync && !budget.first_observation ? budget.closing[a] : 1.f;
+      const float effect=std::lerp(budget.measured.scale[a],budget.response.scale[a],guard);
+      const float reserved=std::lerp(std::abs(observed[a]),std::abs(used[a]),guard);
       const float follow=budget.follow[a]*budget.error[a]>0 ?
         std::min(std::abs(budget.follow[a]),std::abs(budget.error[a])):0.f;
       const float allowance=std::max(effect,follow+share*(std::abs(budget.error[a])-follow));
-      const float room=std::max(0.f,allowance-std::abs(used[a])-(budget.hand[a]*budget.error[a]>0?std::abs(budget.hand[a]):0.f));
+      const float room=std::max(0.f,allowance-reserved-(budget.hand[a]*budget.error[a]>0?std::abs(budget.hand[a]):0.f));
       const int cap=static_cast<int>(std::floor(room/effect+1e-5f));
       request[a]=request[a]*budget.error[a]>0 ? std::clamp(request[a],-cap,cap) : 0;
     }

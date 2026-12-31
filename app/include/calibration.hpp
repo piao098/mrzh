@@ -40,7 +40,8 @@ class Calibration {
   }
   std::string settings() const{
     const auto describe=[](const SentMotion::Response& r){return std::to_string(r.scale[0])+","+std::to_string(r.scale[1])+","+std::to_string(r.delay_ms)+","+std::to_string(r.spread_ms);};
-    return "hand="+describe(camera.hand)+" auto="+describe(camera.automatic);
+    return "hand="+describe(camera.hand)+" auto="+describe(camera.automatic)+
+           " sync_limit="+describe(SyncFrame::output_response(camera.automatic));
   }
   void stop(PairDetector& pair,PreviewWindow& panel,const wchar_t* message){
     active=false;pair.calibration_cancel();panel.calibration_status(message,false);

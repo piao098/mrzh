@@ -53,6 +53,23 @@ int main(){
       if(!i)assert(automatic.limit(z.budget(t,{}),{30,0})[0]==0);
     }
     assert(z.command[0]==0 && z.pending()[0]==0);
+    // A short, low-gain calibration must not re-open the output window.
+    {
+      const SentMotion::Response measured{{.267821f,.360911f},32,30};
+      SentMotion sent;
+      SyncFrame frame;frame.command={100,0};frame.state=SyncFrame::acquired;
+      auto first=sent.limit(frame.budget(now,measured),{200,0});
+      assert(first[0]==70);
+      sent.record(now,first);
+      const auto later=now+milliseconds(38);
+      assert(sent.sample(later,measured).visible[0]>12);
+      frame.state=SyncFrame::continued;frame.command={60,0};
+      frame.age_ms=12;frame.observe_closing({100,0},frame.command,measured.delay_ms);
+      assert(sent.limit(frame.budget(later,measured),{100,0})[0]==0);
+      assert(sent.limit(frame.budget(now+milliseconds(65),measured),{100,0})[0]==60);
+      const auto slow=SyncFrame::output_response({{.8f,.9f},75,30});
+      assert(slow.scale[0]==.8f && slow.delay_ms==75 && slow.spread_ms==30);
+    }
     // The same unkeyed relative stop should retract more lead at close range.
     float stopped[2]{};
     for(int close_target=0;close_target<2;++close_target){

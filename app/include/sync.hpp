@@ -23,14 +23,17 @@ class MotionHints {
 struct SyncFrame {
   using XY=SentMotion::XY;
   SentMotion::Sample hand,automatic;
-  XY camera{},velocity{},lead{},command{};
+  XY camera{},velocity{},lead{},command{},closing{};
   MotionKeys keys{};
   XY confidence{},key_cut{},brake{};
   float age_ms{},near_factor{};
   bool fresh{true};
   SentMotion::XY pending() const{return {automatic.pending[0]+hand.pending[0],automatic.pending[1]+hand.pending[1]};}
+  static SentMotion::Response output_response(SentMotion::Response measured);
+  void observe_closing(XY previous,XY error,float delay);
   SentMotion::Budget budget(SentMotion::Time ready,SentMotion::Response response) const{
-    return {ready,command,true,response,hand.pending,lead,true};
+    return {ready,command,true,output_response(response),hand.pending,lead,true,
+            state==acquired || state==resumed,response,closing};
   }
   XY drive(AimmyPointerMotion& controller,SentMotion::Response response,float dt,float y_scale) const;
   enum State { idle, acquired, continued, holding, resumed, ambiguous, repeated } state{};

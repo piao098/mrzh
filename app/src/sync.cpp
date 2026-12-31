@@ -17,8 +17,32 @@ MotionKeys MotionHints::sample(unsigned held,SentMotion::Time now){
     k.hint[a]=std::clamp((96.f-ms(now,*changed_[a]))/64.f,0.f,1.f);
   return k;
 }
+SentMotion::Response SyncFrame::output_response(SentMotion::Response measured){
+  // Calibration describes motion, not permission to send more. Keep at
+  // least the original cost per count and the later of both decay edges.
+  SentMotion::Response guard;
+  for(int a=0;a<2;++a)guard.scale[a]=std::max(guard.scale[a],measured.scale[a]);
+  const float start=std::max(SentMotion::full_effect_ms,measured.delay_ms-.5f*measured.spread_ms);
+  const float end=std::max(SentMotion::full_effect_ms+SentMotion::fade_effect_ms,
+                           measured.delay_ms+.5f*measured.spread_ms);
+  guard.delay_ms=.5f*(start+end);
+  guard.spread_ms=end-start;
+  return guard;
+}
+void SyncFrame::observe_closing(XY previous,XY error,float delay){
+  closing={};
+  if(state!=continued || age_ms<=0)return;
+  for(int a=0;a<2;++a){
+    // Use screen error, including both sources of camera movement. A step
+    // across zero is already moving away on the new side.
+    const float approach=std::copysign(1.f,error[a])*(previous[a]-error[a]);
+    const float travel=std::max(0.f,approach-1.f)*std::min(delay,50.f)/std::max(age_ms,6.f);
+    closing[a]=std::clamp(travel/std::max(6.f,std::abs(error[a])),0.f,1.f);
+  }
+}
 SyncFrame::XY SyncFrame::drive(AimmyPointerMotion& controller,SentMotion::Response response,float dt,float y_scale) const{
   const auto credit=pending();
+  const auto cost=output_response(response).scale;
   XY correction=command,remaining=credit,feed{};
   for(int a=0;a<2;++a){
     if(lead[a]*command[a]<=0 || age_ms<=0)continue;
@@ -29,7 +53,8 @@ SyncFrame::XY SyncFrame::drive(AimmyPointerMotion& controller,SentMotion::Respon
     const float distance=std::min(std::abs(lead[a]),std::abs(command[a]));
     const float already=std::clamp(std::copysign(1.f,command[a])*credit[a],0.f,distance);
     const float follow=std::min(distance-already,travel);
-    feed[a]=std::copysign(follow/response.scale[a],command[a]);
+    const float rate=std::lerp(response.scale[a],cost[a],closing[a]);
+    feed[a]=std::copysign(std::min(follow/rate,2.f*interval),command[a]);
     correction[a]-=std::copysign(already+follow,command[a]);
     remaining[a]-=std::copysign(already,command[a]);
   }
@@ -73,6 +98,7 @@ std::optional<Detection> SyncTrack::update(const std::vector<Detection>& points,
   const XY error{selected->center_x()-center[0],selected->center_y()-center[1]};
   const XY world{error[0]+camera[0],error[1]+camera[1]};
   row.state=!last_?SyncFrame::acquired:missing_?SyncFrame::resumed:SyncFrame::continued;
+  if(last_)row.observe_closing({last_->center_x()-center[0],last_->center_y()-center[1]},error,delay);
   // Badge separation is a proxy for apparent size, not metric depth.
   row.near_factor=std::clamp((gap(*selected)-300.f)/140.f,0.f,1.f);
   if(!last_ || missing_ || row.age_ms>48.f || !lock)count_=0;

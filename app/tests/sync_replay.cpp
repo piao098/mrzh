@@ -13,6 +13,47 @@
 int main(int argc,char** argv){
   using namespace mrzh;
   using namespace std::chrono;
+  // Hold the recorded target association and lead fixed. Only change the
+  // camera travel caused by replacing the logged sends in this segment.
+  if(argc==2 && std::string_view(argv[1])=="--policy"){
+    std::ios::sync_with_stdio(false);std::cin.tie(nullptr);
+    SentMotion::Response measured,actual;
+    for(auto* r:{&measured,&actual})
+      if(!(std::cin>>r->scale[0]>>r->scale[1]>>r->delay_ms>>r->spread_ms))return 1;
+    AimmyPointerMotion controller(AimmyPath::sync,.68f,true,1,4,2);
+    RelativeMotionAccumulator counts;
+    SentMotion original,trial;
+    SentMotion::XY anchor{},previous{};
+    double ms,sent;float dt;int state;
+    SentMotion::Counts logged;
+    SentMotion::XY error;
+    SyncFrame z;
+    while(std::cin>>state>>ms>>sent>>dt>>z.age_ms>>error[0]>>error[1]
+          >>z.lead[0]>>z.lead[1]>>z.velocity[0]>>z.velocity[1]
+          >>z.hand.pending[0]>>z.hand.pending[1]>>logged[0]>>logged[1]){
+      z.state=static_cast<SyncFrame::State>(state);
+      const auto now=SentMotion::Time{}+microseconds(std::llround(ms*1000));
+      const auto then=SentMotion::Time{}+microseconds(std::llround(sent*1000));
+      const auto before=original.sample(now,actual),after=trial.sample(now,actual);
+      z.automatic=trial.sample(now,measured);
+      if(z.state!=SyncFrame::continued){controller.reset();counts.reset();}
+      for(int a=0;a<2;++a){
+        const float offset=before.visible[a]-after.visible[a];
+        if(z.state!=SyncFrame::continued)anchor[a]=offset;
+        error[a]+=offset-anchor[a];
+        const float want=error[a]+z.lead[a];
+        z.command[a]=want*error[a]<0 && std::abs(error[a])>2.f?0.f:want;
+      }
+      z.observe_closing(previous,error,measured.delay_ms);
+      previous=error;
+      const auto raw=z.drive(controller,measured,.001f*(z.state==SyncFrame::continued?z.age_ms:dt),1);
+      const auto move=trial.limit(z.budget(now,measured),counts.step(raw[0],raw[1],1,200));
+      if(move!=SentMotion::Counts{})trial.record(then,move);
+      if(logged!=SentMotion::Counts{})original.record(then,logged);
+      std::cout<<error[0]<<' '<<error[1]<<' '<<move[0]<<' '<<move[1]<<'\n';
+    }
+    return std::cin.eof()?0:1;
+  }
   if(argc==2 && std::string_view(argv[1])=="--probe"){
     Probe test;
     Probe::Totals sent{};test.start(sent);
