@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include "pair_peaks.hpp"
 
 namespace {
 using Byte = std::uint8_t;
@@ -115,7 +116,56 @@ PyObject* half_pixel(PyObject*, PyObject* args) {
   }
   Py_RETURN_NONE;
 }
+const Byte* square(PyObject* list, int i, int side, View& view) {
+  if (PyObject_GetBuffer(PyList_GET_ITEM(list,i), &view.v, PyBUF_C_CONTIGUOUS)) return nullptr;
+  const auto& v = view.v;
+  if (v.ndim != 2 || v.itemsize != 1 || v.shape[0] != side || v.shape[1] != side) {
+    PyErr_Format(PyExc_ValueError, "Expected a contiguous %dx%d byte image", side, side);
+    return nullptr;
+  }
+  return static_cast<const Byte*>(v.buf);
+}
+
+PyObject* red_peaks(PyObject*, PyObject* args) {
+  PyObject *patches, *templates;
+  if (!PyArg_ParseTuple(args,"O!O!", &PyList_Type,&patches, &PyList_Type,&templates)) return nullptr;
+  constexpr int scales = sizeof(peaks::sizes)/sizeof(peaks::sizes[0]);
+  const auto count = PyList_GET_SIZE(patches);
+  if (PyList_GET_SIZE(templates)!=scales || count>16) {
+    PyErr_SetString(PyExc_ValueError,"Expected five templates and at most 16 proposals");
+    return nullptr;
+  }
+  static const bool supported = peaks::available();
+  if (!supported) Py_RETURN_NONE;
+  peaks::Template bank[scales];
+  for (int i=0; i<scales; ++i) {
+    View view;
+    const auto* pixels = square(templates,i,peaks::sizes[i],view);
+    if (!pixels) return nullptr;
+    bank[i].prepare(pixels,peaks::sizes[i]);
+    if (bank[i].variance <= 0) Py_RETURN_NONE;
+  }
+  peaks::Peak results[16];
+  for (int i=0; i<count; ++i) {
+    View view;
+    const auto* pixels = square(patches,i,peaks::width,view);
+    if (!pixels) return nullptr;
+    results[i] = peaks::search(peaks::Patch(pixels),bank);
+    if (results[i].ambiguous()) Py_RETURN_NONE;
+  }
+  auto* out = PyList_New(count);
+  if (!out) return nullptr;
+  for (int i=0; i<count; ++i) {
+    const auto& r = results[i];
+    auto* item = Py_BuildValue("(diii)",r.best,r.x,r.y,r.size);
+    if (!item) { Py_DECREF(out); return nullptr; }
+    PyList_SET_ITEM(out,i,item);
+  }
+  return out;
+}
+
 PyMethodDef methods[] = {
+  {"red_peaks",red_peaks,METH_VARARGS,"Find normalized red matches or request OpenCV fallback."},
   {"reduce",reduce,METH_VARARGS,"Fill blue, red contrast and mask planes."},
   {"half_pixel",half_pixel,METH_VARARGS,"Sample BGRA half a pixel down and right as BGR."},
   {}

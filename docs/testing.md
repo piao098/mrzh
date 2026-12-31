@@ -1,5 +1,23 @@
 # Testing
 
+## Native red template search — 2026-12-31
+
+Compare `cad9bb2`'s OpenCV search with the AVX-VNNI path on an i7-13650HX, Windows Release, OpenCV 4.14.0. Both processes used the same `build/pair_replay.exe --context` with separate matcher roots, eight blank warmups each and alternating order per 64-frame group. BGRA crop (780,220) 1000×1000 from 2560×1440, display height 1440, focus 392, thresholds .79/.64. Measure `PairDetector::infer` on fixed baseline positives, excluding capture, decode, cropping, IPC, lock selection and input.
+
+| Recording and subset | Frames | Mean ms, old → new | P95 ms | P99 ms |
+|---|---:|---:|---:|---:|
+| Dec 31 `13.10.29.01`, positive | 3588 | 5.531 → 4.364 | 10.349 → 7.719 | 12.753 → 9.925 |
+| Same, multi-pair only | 99 | 7.625 → 5.602 | 13.018 → 9.332 | 13.566 → 10.883 |
+| Dec 30 `14.58.33.03`, positive | 453 | 5.147 → 4.192 | 8.828 → 6.992 | 10.680 → 9.027 |
+
+Dec 31: replayed all positives from the prior 20,010-frame sweep plus neighboring frames (4,271 total, not a new full-video sweep). Positive frames above 10 ms fell from 212 to 33. Dec 30: frames 1800–3902 inclusive (2,103 total). Across 6,374 frames and 4,140 pairs, zero differences in native pair count, selected point or simulated deltas. This measures agreement with the reference, not labeled accuracy or game latency.
+
+Separate Dec 31 search-only comparison on identical proposals (50,888 total): per-frame mean 2.435 → 0.730 ms (−70.0%), P95 5.424 → 1.841 ms. No changes to gate decisions or accepted peak positions/sizes. Final Python point fields matched the prior sweep. Raw correlation scores may differ slightly. Search-only and native timings are independent measurements.
+
+`scripts/test_all.ps1`: six Python tests, Python smoke, build, timer, core, pixel routines, native red search (constant, five scales, edges and tie fallback) and simulated pair checks passed. Overlay test stopped the suite twice at `app/tests/test_overlay.cpp:36` (`WS_EX_TOPMOST`); reproduced separately with the previous `mrzh-five` build. Cause unresolved. Ran both remaining `mrzh_live.exe` headless checks separately (normal and `--test-capture-recovery`); both completed two frames with input and aim disabled.
+
+Local evidence in the original workspace `runs/peaks/`: `compare.py`, `native.py`, `summary.py`, `search.csv`, `active.csv`, `clip.csv`, `summary.json`, `checks.log`, `retry.log`, `headless.log`, `recovery.log`. Frame selection and cache generator: `runs/local/index.txt`, `runs/local/cache.py`. For an OpenCV reference with the same native build, set `_native_peaks = None` in a separate checkout.
+
 ## Detector replay — 2026-12-31
 
 Goal: mean `PairDetector::infer` below 5 ms on **fixed baseline-positive frames**. Windows i7-13650HX, Release, OpenCV 4.14.0, simulated output. 2560×1440 recordings from 2026-12-30, BGRA crop (780,220) 1000×1000, screen height 1440, focus 392, thresholds .79/.64. A = `14.58.33.03` frames 1800–3902 inclusive. B = `01.31.32.02`, 120 frames each from 1920,6420,6540,6660,7560,9450,9720. No duplicate intervals. Eight warmup calls before timing. No decoding, crop conversion, IPC, lock selection, capture or input time included. Python validation runs independently; its red/blue timing columns do not sum to `native_ms`.

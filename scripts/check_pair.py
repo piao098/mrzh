@@ -9,7 +9,7 @@ import numpy as np
 
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root))
-from python_test.skull import _pattern
+from python_test.skull import _opencv_peaks, _pattern, _templates
 from python_test.skull_pair import detect_pairs, live_points, torso_drop
 
 
@@ -37,6 +37,33 @@ def verify_pixels(executable):
         bgr = cv2.cvtColor(sample, cv2.COLOR_BGRA2BGR)
         assert np.array_equal(patch, cv2.getRectSubPix(bgr, (3*d, d), (3*d/2, d/2))), d
     print("pixel accelerator passed: 7 reductions, 115 half-pixel samples")
+    verify_peaks(pixels, rng)
+
+
+def verify_peaks(pixels, rng):
+    # All scales, both boundaries and high-contrast backgrounds. These also
+    # exercise the padded tail where fewer than four origins remain.
+    patches = [np.full((42,42), 255, np.uint8)]
+    for t in _templates:
+        n = len(t)
+        for x,y in ((0,0),(42-n,42-n),(3,7)):
+            patch = rng.integers(0,256,(42,42),dtype=np.uint8)
+            patch[y:y+n,x:x+n] = t
+            patches.append(patch)
+    actual = pixels.red_peaks(patches,_templates)
+    if actual is None:
+        assert pixels.red_peaks([], _templates) is None, "unexpected fallback on exact matches"
+        print("native peak search unavailable; retaining OpenCV")
+        return
+    expected = _opencv_peaks(patches)
+    assert len(actual)==len(expected)==16
+    for a,b in zip(actual,expected):
+        assert a[1:]==b[1:] and abs(a[0]-b[0])<1e-5, (a,b)
+    # Repeating rows produce tied vertical placements, so OpenCV must decide.
+    repeated = np.tile(_pattern.mean(axis=0).astype(np.uint8), (42,2))[:,:42].copy()
+    assert _opencv_peaks([repeated])[0][0] >= .52
+    assert pixels.red_peaks([repeated],_templates) is None
+    print("native red peaks passed: constant, all scales, edge positions and ties")
 
 
 def badges(x, y, blue=True):

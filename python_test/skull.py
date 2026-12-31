@@ -135,7 +135,18 @@ def _verify(frame, cx, cy, d):
     return Badge(cx, cy, d, round(min(1., score), 4), bar, evidence)
 
 
+_native_peaks = getattr(_pair_pixels, 'red_peaks', None)
+
+
 def _peaks(patches):
+    if _native_peaks is not None:
+        result = _native_peaks(patches, _templates)
+        if result is not None:
+            return result
+    return _opencv_peaks(patches)
+
+
+def _opencv_peaks(patches):
     """Amortize correlation setup without allowing windows across patch seams."""
     stack = patches[0] if len(patches) == 1 else np.concatenate(patches, axis=1)
     best = [(0., 0, 0, 0)] * len(patches)
