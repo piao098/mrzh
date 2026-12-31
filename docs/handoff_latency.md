@@ -2,6 +2,8 @@
 
 ## 双路速度同步（独立分支 codex/steady）
 
+当前分距离版：从桌面“稳锁 MRZH”启动，核对 `runs/mrzh.log` 的 `sync_policy=range1`，保留现有标定。`frames.csv` 新增 `far_factor`、`restraint_x/y`（预测与额度收紧程度）、`pursuit_x/y`（持续落后时的追赶权重）；结合 `near_factor`、`closing_x/y` 和实际发送看。用 `scripts/quality.py runs/trace/<场次>` 复核分距离、低速反向、连续贴合和起段追赶；默认参数对应这次标定，换标定后按启动日志传 `--hand X Y 延迟 宽度 --auto X Y 延迟 宽度`。老 `policy.py` 冻结预测，不能评价分距离版。回退控制代码用 `0683492`，标定前控制对照 `c4b17a3`；代码和个人配置分别保留。详见 `docs/testing.md`。
+
 标定后收力版：无需重标。启动日志 `auto` 为镜头实测值，`sync_limit` 为输出收力上限。对照 `frames.csv` 的 `closing_x/y`（接近中心时分轴收力程度）、`lock_state`、`lead_x/y` 和 `moves.csv` 的实际发送量，重点复核新锁、短时反向和持续 ≥150 ms 的偏差。前版 `8fb9ea9` 仅用标定值约束输出。离线回放口径见 `docs/testing.md`。
 
 桌面“稳锁 MRZH”从 `mrzh-steady/MRZH.exe` 启动。关闭旧面板后打开，启动辅瞄为关，前台授权为开。日志 `path=10`，1280×1280 采集，中心躯干有效区 512×360。旧“大范围 MRZH”仍为 d067fc0 的 640×768 强追版；只切移动路径不会恢复范围。

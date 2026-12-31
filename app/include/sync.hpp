@@ -26,14 +26,17 @@ struct SyncFrame {
   XY camera{},velocity{},lead{},command{},closing{};
   MotionKeys keys{};
   XY confidence{},key_cut{},brake{};
-  float age_ms{},near_factor{};
+  float age_ms{},near_factor{},far_factor{};
+  XY restraint{},pursuit{};
   bool fresh{true};
   SentMotion::XY pending() const{return {automatic.pending[0]+hand.pending[0],automatic.pending[1]+hand.pending[1]};}
   static SentMotion::Response output_response(SentMotion::Response measured);
   void observe_closing(XY previous,XY error,float delay);
   SentMotion::Budget budget(SentMotion::Time ready,SentMotion::Response response) const{
+    auto guard=closing;
+    for(int a=0;a<2;++a)guard[a]=std::max(guard[a],restraint[a]);
     return {ready,command,true,output_response(response),hand.pending,lead,true,
-            state==acquired || state==resumed,response,closing};
+            state==acquired || state==resumed,response,guard,pursuit};
   }
   XY drive(AimmyPointerMotion& controller,SentMotion::Response response,float dt,float y_scale) const;
   enum State { idle, acquired, continued, holding, resumed, ambiguous, repeated } state{};
@@ -48,7 +51,7 @@ class SyncTrack {
       int preferred,bool lock,float radius,Time ready,float delay,SyncFrame& row);
   void reset(){*this=SyncTrack{};}
  private:
-  struct Point {Time t; XY world;};
+  struct Point {Time t; XY world,error;};
   std::array<Point,16> samples_{};
   int count_{};
   std::optional<Detection> last_;

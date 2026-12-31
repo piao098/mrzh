@@ -6,6 +6,7 @@ namespace mrzh {
 namespace {
 float ms(SyncTrack::Time a,SyncTrack::Time b){return std::chrono::duration<float,std::milli>(a-b).count();}
 float gap(const Detection& d){return d.badges?float(d.badges->blue_x-d.badges->red_x):0.f;}
+float ramp(float x){return std::clamp(x,0.f,1.f);}
 }
 MotionKeys MotionHints::sample(unsigned held,SentMotion::Time now){
   held&=MotionKeys::jump|MotionKeys::dash; // ignore retired bits in old traces
@@ -53,13 +54,22 @@ SyncFrame::XY SyncFrame::drive(AimmyPointerMotion& controller,SentMotion::Respon
     const float distance=std::min(std::abs(lead[a]),std::abs(command[a]));
     const float already=std::clamp(std::copysign(1.f,command[a])*credit[a],0.f,distance);
     const float follow=std::min(distance-already,travel);
-    const float rate=std::lerp(response.scale[a],cost[a],closing[a]);
+    const float rate=std::lerp(response.scale[a],cost[a],std::max(closing[a],restraint[a]));
     feed[a]=std::copysign(std::min(follow/rate,2.f*interval),command[a]);
     correction[a]-=std::copysign(already+follow,command[a]);
     remaining[a]-=std::copysign(already,command[a]);
   }
   auto out=controller.output(correction[0],correction[1],dt,0,0,remaining,y_scale);
-  for(int a=0;a<2;++a)out[a]+=feed[a];
+  for(int a=0;a<2;++a){
+    out[a]+=feed[a];
+    if(pursuit[a]>0){
+      // Replace, never add to, a weak request. Account for outstanding
+      // motion even when the ordinary turn ramp has suppressed this axis.
+      const float residual=SentMotion::residual(command[a],credit[a]);
+      const float catchup=residual*std::min(dt*16.f,.4f)/response.scale[a]*(a?y_scale:1.f);
+      if(std::abs(catchup)>std::abs(out[a]))out[a]=std::lerp(out[a],catchup,pursuit[a]);
+    }
+  }
   return out;
 }
 std::optional<Detection> SyncTrack::update(const std::vector<Detection>& points,XY center,
@@ -101,6 +111,7 @@ std::optional<Detection> SyncTrack::update(const std::vector<Detection>& points,
   if(last_)row.observe_closing({last_->center_x()-center[0],last_->center_y()-center[1]},error,delay);
   // Badge separation is a proxy for apparent size, not metric depth.
   row.near_factor=std::clamp((gap(*selected)-300.f)/140.f,0.f,1.f);
+  row.far_factor=selected->badges?ramp((320.f-gap(*selected))/100.f):0.f;
   if(!last_ || missing_ || row.age_ms>48.f || !lock)count_=0;
   // Compare the two halves of a short time window. An inconsistent axis
   // loses its lead immediately; no synthetic position enters the history.
@@ -179,6 +190,28 @@ std::optional<Detection> SyncTrack::update(const std::vector<Detection>& points,
   }
   row.velocity=velocity_;
   for(int a=0;a<2;++a){
+    // Short-window velocity still drives association. Only extrapolate
+    // through the centre if the longer path really moved in that direction.
+    const float d=std::abs(error[a]);
+    float path=0,span=0,trend=0,lag=d;
+    for(int i=count_-1;i>=0;--i){
+      const auto& p=samples_[i];
+      path+=std::abs((i==count_-1?world[a]:samples_[i+1].world[a])-p.world[a]);
+      if(span<40.f)lag=std::min(lag,std::copysign(1.f,error[a])*p.error[a]);
+      span=ms(ready,p.t);
+      trend=world[a]-p.world[a];
+      if(span>=64.f)break;
+    }
+    const float straight=ramp(std::abs(trend)/std::max(1.f,path));
+    const float sustained=ramp((span-24.f)/32.f)*straight*straight*
+        ramp((std::abs(trend)-6.f)/14.f)*(trend*velocity_[a]>0?1.f:0.f);
+    const float quiet=1.f-ramp((d-6.f)/20.f);
+    row.restraint[a]=std::max(row.far_factor,quiet)*(1.f-sustained)*ramp((56.f-d)/36.f);
+    row.lead[a]*=1.f-row.restraint[a];
+    // A near target must stay on the same side, without closing, for
+    // roughly one response interval. No integral survives a zero crossing.
+    row.pursuit[a]=row.near_factor*ramp((span-24.f)/16.f)*ramp((lag-12.f)/24.f)*
+                   (1.f-row.closing[a])*(a?1.f:.75f);
     // Do not reverse an existing correction in anticipation of a crossing.
     const float requested=error[a]+row.lead[a];
     row.command[a]=(requested*error[a]<0 && std::abs(error[a])>2.f)?0.f:requested;
@@ -186,7 +219,7 @@ std::optional<Detection> SyncTrack::update(const std::vector<Detection>& points,
   if(count_==int(samples_.size())){
     std::move(samples_.begin()+1,samples_.end(),samples_.begin());--count_;
   }
-  samples_[count_++]={ready,world};
+  samples_[count_++]={ready,world,error};
   last_=selected;last_camera_=camera;last_time_=ready;missing_=false;
   return selected;
 }

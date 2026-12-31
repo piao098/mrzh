@@ -27,7 +27,7 @@ class SentMotion {
     XY hand{},follow{};
     bool sync{},first_observation{};
     Response measured{};
-    XY closing{};
+    XY closing{},pursuit{};
   };
   struct Sample { XY visible{},pending{}; std::array<long long,2> counts{}; Time last_send{}; };
   Sample sample(Time ready,Response response) const {
@@ -112,7 +112,8 @@ class SentMotion {
       const float reserved=std::lerp(std::abs(observed[a]),std::abs(used[a]),guard);
       const float follow=budget.follow[a]*budget.error[a]>0 ?
         std::min(std::abs(budget.follow[a]),std::abs(budget.error[a])):0.f;
-      const float allowance=std::max(effect,follow+share*(std::abs(budget.error[a])-follow));
+      const float position_share=std::lerp(share,std::max(share,.65f),budget.pursuit[a]);
+      const float allowance=std::max(effect,follow+position_share*(magnitude-follow));
       const float room=std::max(0.f,allowance-reserved-(budget.hand[a]*budget.error[a]>0?std::abs(budget.hand[a]):0.f));
       const int cap=static_cast<int>(std::floor(room/effect+1e-5f));
       request[a]=request[a]*budget.error[a]>0 ? std::clamp(request[a],-cap,cap) : 0;

@@ -84,6 +84,18 @@ int main(){
     }
     assert(stopped[1]<2 && stopped[1]<stopped[0]);
     std::cout<<"relative stop, far/near lead="<<stopped[0]<<'/'<<stopped[1]<<" px\n";
+    // A brief straight run into the centre is not sustained motion.
+    track.reset();
+    for(int i=0;i<=3;++i)assert(step(8*i,{point(-12.f+4*i)}));
+    assert(z.velocity[0]>0 && z.command[0]==0 && z.restraint[0]==1);
+    // At close range only a persistent lag earns extra room. Do not carry
+    // it over a crossing, or across a gap in visual observations.
+    track.reset();
+    for(int i=0;i<=6;++i)assert(step(i*8,{point(40,460)}));
+    assert(z.pursuit[0]>.7f && z.pursuit[1]==0);
+    assert(step(56,{point(-3,460)}) && z.pursuit[0]==0);
+    assert(!step(64,{}));
+    assert(step(72,{point(-30,460)}) && z.pursuit[0]==0);
     MotionHints hints;
     using K=MotionKeys;
     assert(hints.sample(K::jump,now).hint==SentMotion::XY({0,1}));
