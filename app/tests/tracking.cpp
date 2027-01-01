@@ -26,11 +26,14 @@ int main(int argc,char** argv){
   const std::string_view mode=argc>1?argv[1]:"";
   const bool timing=mode=="--timing";
   bool bench=false,badges=false,reversal=false;
+  NearPolicy policy=NearPolicy::balanced;
   for(int i=2;i<argc;++i){
     const std::string_view arg=argv[i];
     if(timing && arg=="--bench")bench=true;
     else if(arg=="--badges")badges=true;
     else if(arg=="--turn")reversal=true;
+    else if(arg=="--tight")policy=NearPolicy::tight;
+    else if(arg=="--near2")policy=NearPolicy::near2;
     else return 1;
   }
   std::vector<long long> samples;
@@ -69,6 +72,7 @@ int main(int argc,char** argv){
     for(int a=0;a<2;++a)error[a]+=before.visible[a]-after.visible[a]-anchor[a];
     const auto response=control.for_frame(age,clock_weight==2?track.timing_weight():1.f);
     SyncFrame z;
+    z.policy=policy;
     z.hand.visible=hand;z.hand.pending=pending;
     // In older traces only X is dash-only; Y may also include a jump.
     z.keys.hint.fill(hint[0]);

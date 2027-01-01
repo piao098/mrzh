@@ -28,6 +28,8 @@ class SentMotion {
     bool sync{},first_observation{};
     Response measured{};
     XY closing{},pursuit{};
+    XY approach{};
+    float approach_share{},relax_closing{};
   };
   struct Sample { XY visible{},pending{}; std::array<long long,2> counts{}; Time last_send{}; };
   Sample sample(Time ready,Response response) const {
@@ -107,12 +109,14 @@ class SentMotion {
         request[a]=0;
         continue;
       }
-      const float guard=budget.sync && !budget.first_observation ? budget.closing[a] : 1.f;
+      const float guard=budget.sync && !budget.first_observation ?
+        budget.closing[a]*(1.f-budget.approach[a]*budget.relax_closing) : 1.f;
       const float effect=std::lerp(budget.measured.scale[a],budget.response.scale[a],guard);
       const float reserved=std::lerp(std::abs(observed[a]),std::abs(used[a]),guard);
       const float follow=budget.follow[a]*budget.error[a]>0 ?
         std::min(std::abs(budget.follow[a]),std::abs(budget.error[a])):0.f;
-      const float position_share=std::lerp(share,std::max(share,.65f),budget.pursuit[a]);
+      const float normal_share=std::lerp(share,std::max(share,.65f),budget.pursuit[a]);
+      const float position_share=std::lerp(normal_share,budget.approach_share,budget.approach[a]);
       const float allowance=std::max(effect,follow+position_share*(magnitude-follow));
       const float room=std::max(0.f,allowance-reserved-(budget.hand[a]*budget.error[a]>0?std::abs(budget.hand[a]):0.f));
       const int cap=static_cast<int>(std::floor(room/effect+1e-5f));

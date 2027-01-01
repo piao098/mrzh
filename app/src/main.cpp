@@ -193,7 +193,12 @@ int main(int argc,char** argv){
     if(!overlay->available()){preview->set_overlay_available(false,overlay->unavailable_reason());active.overlay_enabled=false;}else overlay->set_enabled(active.overlay_enabled);
     hotkey.start_sampling();
   }
-  runtime_log("camera raw="+std::to_string(preview&&preview->raw_available())+" "+calibration.settings()+" sync_policy=near2 motion_keys=caps");
+  const auto profile=config.get("control","near_policy","balanced");
+  const auto policy=profile=="tight"?mrzh::NearPolicy::tight:
+                    profile=="near2"?mrzh::NearPolicy::near2:mrzh::NearPolicy::balanced;
+  const auto label=policy==mrzh::NearPolicy::tight?"near3-tight":
+                   policy==mrzh::NearPolicy::near2?"near2":"near3-balanced";
+  runtime_log("camera raw="+std::to_string(preview&&preview->raw_available())+" "+calibration.settings()+" sync_policy="+label+" motion_keys=caps");
   const auto calibration_error=[&](const std::exception& e){
     mouse_output.reset();runtime_log(e.what());calibration.stop(*pair,*preview,L"标定失败，请检查日志");
   };
@@ -312,7 +317,13 @@ int main(int argc,char** argv){
    row.ready=std::chrono::steady_clock::now();
    if(frame.presented_at!=std::chrono::steady_clock::time_point{})
      frame.present_age_ms=std::chrono::duration<double,std::milli>(row.ready-frame.presented_at).count();
-   if(capture_result==mrzh::CaptureResult::timeout){++timeouts;continue;}
+   if(capture_result==mrzh::CaptureResult::timeout){
+    ++timeouts;
+    if(headless && frame_limit>0 && timeouts==10)
+     runtime_log("headless DXGI waiting for new frame; consecutive_timeouts=10 completed="+
+                 std::to_string(frames)+"/"+std::to_string(frame_limit));
+    continue;
+   }
    if(capture_result==mrzh::CaptureResult::recoverable_error){reset_pair();if(calibration.running())calibration.stop(*pair,*preview,L"采集异常，标定已停止");frame.bgra.clear();mouse_output.reset();tracker.reset();target_lock.reset();sync.reset();controller.reset();if(preview)preview->set_output_status(L"画面采集中断，鼠标输出已暂停，正在自动恢复",true);runtime_log(error);if(!latest_capture){Sleep(250);std::string recovery_error;if(capture.recover(recovery_error)){if(overlay)overlay->reposition(capture.capture_left(),capture.capture_top(),capture.capture_width(),capture.capture_height());runtime_log("DXGI capture recovered; aim state preserved; "+capture.description());}else runtime_log("DXGI recovery retry failed: "+recovery_error);}continue;}
    if(capture_result==mrzh::CaptureResult::fatal_error)throw std::runtime_error(error);
    if(!dump_frame_path.empty()&&!frame_dumped){save_bmp(frame,dump_frame_path);frame_dumped=true;std::cout<<"captured_frame="<<std::filesystem::absolute(dump_frame_path).string()<<'\n';}
@@ -362,6 +373,7 @@ int main(int argc,char** argv){
    const auto observed=sync.observation(row.ready,response.delay_ms-camera.automatic.delay_ms);
    const auto input_read=std::chrono::steady_clock::now();
    const mrzh::SentMotion::XY center{frame.width*.5f,frame.height*.5f};
+   row.sync.policy=policy;
    row.sync.tracking_active=hotkey.enabled() && active_game && output_armed && !calibration.running();
    auto target=dual?sync.update(detections,center,active.preferred_class,active.single_target_lock,
          active.lock_radius,observed,camera.automatic.delay_ms,row.sync):

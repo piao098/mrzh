@@ -31,6 +31,7 @@ class MotionHints {
   unsigned previous_{};
   std::optional<SentMotion::Time> dash_pressed_;
 };
+enum class NearPolicy { near2, balanced, tight };
 struct SyncFrame {
   using XY=SentMotion::XY;
   SentMotion::Sample hand,automatic;
@@ -41,6 +42,8 @@ struct SyncFrame {
   XY restraint{},pursuit{};
   XY hold_delta{},catchup_gain{},stall{},turn_cut{};
   float near_chase_y{}; // blend weight before turn reduction and send limits
+  NearPolicy policy{NearPolicy::balanced};
+  XY approach{};
   bool fresh{true},tracking_active{true};
   SentMotion::XY pending() const{return {automatic.pending[0]+hand.pending[0],automatic.pending[1]+hand.pending[1]};}
   static SentMotion::Response output_response(SentMotion::Response measured);
@@ -52,7 +55,8 @@ struct SyncFrame {
     auto guard=closing;
     for(int a=0;a<2;++a)guard[a]=std::max(guard[a],restraint[a]);
     return {ready,command,true,output_response(response),hand.pending,lead,true,
-            state==acquired || state==resumed,frame,guard,pursuit};
+            state==acquired || state==resumed,frame,guard,pursuit,approach,
+            policy==NearPolicy::tight?.88f:.8f,policy==NearPolicy::tight?.96f:0.f};
   }
   XY drive(AimmyPointerMotion& controller,SentMotion::Response response,float dt,float y_scale) const;
   enum State { idle, acquired, continued, holding, resumed, ambiguous, repeated } state{};
@@ -72,6 +76,7 @@ class SyncTrack {
   void reset(){*this=SyncTrack{};}
  private:
   struct Point {Time t; XY world,error,automatic;};
+  float near_lead(const SyncFrame& row,int axis,Time ready,float error,float world) const;
   // Timers refer to observed output, not a request that may have been limited.
   struct AxisHistory {
     int direction{};

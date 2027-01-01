@@ -33,7 +33,7 @@ def load(folder, last=None, *, ages=False):
     return np.array(rows,float)
 
 
-def replay(rows, exe, hand, estimate, scene, retime=False, mode=None, turn=False, timing=None, bench=False):
+def replay(rows, exe, hand, estimate, scene, retime=False, mode=None, turn=False, timing=None, bench=False, policy='balanced'):
     data=rows[:,:15].copy()
     t=data[:,1]
     counts=data[:,7:9].copy()
@@ -68,6 +68,10 @@ def replay(rows, exe, hand, estimate, scene, retime=False, mode=None, turn=False
         command.append('--badges')
     if bench:
         command.append('--bench')
+    if policy!='balanced':
+        if not mode and rows.shape[1]<19:
+            command.append('')
+        command.append('--'+policy)
     text=subprocess.check_output(command,input=stream.getvalue(),text=True)
     result=np.loadtxt(io.StringIO(text),ndmin=2)
     assert len(result)==len(rows)
@@ -114,6 +118,7 @@ def score(rows, result):
             return round(100*dt[active & test].sum()/duration,2)
         trials=mask & opportunities
         out[name]=dict(n=int(active.sum()),seconds=round(duration/1000,2),inside20=pct(tight),
+                       inside40=pct(seen & (radius<=40)),
                        held100=pct(hold),within_scale=pct(seen & (radius<=.1*gap)),
                        reversals_s=round(flips[active].sum()*1000/duration,2),
                        y_over40=pct((abs(error[:,1])>40)|~seen),miss=pct(~seen),
@@ -137,6 +142,7 @@ if __name__=='__main__':
     cli.add_argument('--last',type=int)
     cli.add_argument('--ring',action='store_true',help='Treat untagged legacy recordings as rings')
     cli.add_argument('--bench',action='store_true',help='Time native control in the current replay driver')
+    cli.add_argument('--policy',choices=['near2','balanced','tight'],default='balanced')
     cli.add_argument('--exe',default='build/tracking.exe')
     cli.add_argument('--previous',help='Same replay driver linked with 0683492')
     cli.add_argument('--prior',help='Same replay driver linked with c4b17a3')
@@ -164,7 +170,7 @@ if __name__=='__main__':
         current=name=='range'
         result=replay(rows if current else rows[:,:18],exe,hand,auto,scene,retime=prior!=args.prior_log,
                       timing=(.25,0,2) if current and (args.bench or rows.shape[1]>=19) else None,
-                      bench=current and args.bench)
-        report[name]=dict(hand=hand,auto=auto,same_sends=int(np.all(result[:,2:4]==rows[:,13:15],axis=1).sum()),
+                      bench=current and args.bench,policy=args.policy if current else 'balanced')
+        report[name]=dict(hand=hand,auto=auto,policy=args.policy if current else 'previous',same_sends=int(np.all(result[:,2:4]==rows[:,13:15],axis=1).sum()),
                           **score(rows,result))
     print(json.dumps(report,indent=2))

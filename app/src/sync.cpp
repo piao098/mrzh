@@ -111,8 +111,44 @@ SyncFrame::XY SyncFrame::drive(AimmyPointerMotion& controller,SentMotion::Respon
     out[0]*=1.f-.25f*far_factor;
     out[1]*=1.f-.075f*far_factor;
   }
-  for(int a=0;a<2;++a)out[a]*=1.f-turn_cut[a];
+  for(int a=0;a<2;++a){
+    if(approach[a]>0){
+      const bool tight=policy==NearPolicy::tight;
+      const float rate=a?(tight?143.f:125.f):(tight?92.f:65.f)+.5f*catchup_gain[0];
+      const float delta=SentMotion::residual(command[a],credit[a]);
+      const float request=delta*std::min(dt*rate,tight?.85f:.8f)/response.scale[a]*(a?y_scale:1.f);
+      // Replace the old request, including its velocity feed, before limiting.
+      out[a]=std::lerp(out[a],request,approach[a]);
+    }
+    out[a]*=1.f-turn_cut[a];
+  }
   return out;
+}
+float SyncTrack::near_lead(const SyncFrame& row,int a,Time ready,float error,float world) const{
+  // Fit to the motion that remains after removing our own camera travel.
+  // The short window reacts to turns; the two longer windows correct drift.
+  // Use elapsed time rather than extrapolating an incomplete history.
+  struct Window { float duration,relative,manual; };
+  static constexpr Window balanced[]={{12,1.6f,-.1f},{28,-.8f,0},{56,.3f,.9f}};
+  static constexpr Window tight[]={{8,1.19f,-1.49f},{31,-.06f,.38f},{42,.09f,1.22f}};
+  const bool fast=row.policy==NearPolicy::tight;
+  float relative=0,manual=0;
+  int j=count_-1;
+  const auto& windows=fast?tight:balanced;
+  for(const auto& window:windows){
+    while(j>0 && ms(ready,samples_[j].t)<window.duration)--j;
+    const auto& old=samples_[j];
+    const float factor=window.duration/std::max(window.duration,ms(ready,old.t));
+    const float travel=(error-old.error[a]+row.automatic.visible[a]-old.automatic[a])*factor;
+    relative+=travel*window.relative;
+    manual+=((world-old.world[a])*factor-travel)*window.manual;
+  }
+  const float hand=row.hand.pending[a],along=std::copysign(1.f,error);
+  const float prediction=relative*(fast&&a?1.6f:1.f)+manual-(fast?1.76f:2.f)*hand
+                        -(fast?.74f:0.f)*std::min(0.f,hand*along)*along;
+  const float limit=fast?63.f:35.f;
+  const float remaining=std::max(0.f,std::abs(error)+std::clamp(prediction,-limit,limit)*along);
+  return (remaining-std::abs(error))*along;
 }
 float SyncTrack::timing_weight() const{
   if(!last_ || missing_)return 0.f;
@@ -263,6 +299,9 @@ std::optional<Detection> SyncTrack::update(const std::vector<Detection>& points,
   // so a one-pixel badge change cannot switch the controller abruptly.
   const float close=remember && count_ && selected->badges && selected->badges->ring ?
       ramp((gap(*selected)-360.f)/36.f):0.f;
+  const float blend=close>0 && row.policy!=NearPolicy::near2 ?
+      ramp((gap(*selected)-384.f)/12.f):0.f;
+  const bool tight=row.policy==NearPolicy::tight;
   // Let the first approach turn freely until contact. Use elapsed track
   // time, independent of how quickly the sample buffer fills.
   const float settle=std::max(contact,ramp((ms(ready,segment_start_)-90.f)/30.f));
@@ -343,14 +382,27 @@ std::optional<Detection> SyncTrack::update(const std::vector<Detection>& points,
       if(error[a]*h.direction<0){
         // Ease the stronger vertical chase across a wider reversal band.
         const float release=a==1?100.f:80.f;
-        const float back=ramp((150.f-h.since_send)/70.f)*ramp((release-d)/30.f);
-        row.turn_cut[a]=std::max(row.turn_cut[a],close*.95f*back*settle);
+        const float recent=ramp((150.f-h.since_send)/70.f);
+        const float back=recent*ramp((release-d)/30.f);
+        const float band=tight?(a?122.f:103.f):140.f;
+        const float near_back=recent*ramp((band-d)/30.f);
+        row.turn_cut[a]=std::max(row.turn_cut[a],
+          std::lerp(close*.95f*back,(tight?.95f:.98f)*near_back,blend)*settle);
       }
       if(a==1){
         // Start gently; a sustained same-side offset earns the full rate.
         // Back off on approach or when the camera may be unresponsive.
         const float support=std::lerp(1.f,ramp((lag-4.f)/20.f),.35f);
         row.near_chase_y=close*ramp(d/20.f)*support*(1.f-row.closing[a])*ramp(1.f-2.f*h.stall);
+      }
+      if(blend>0 && row.state==SyncFrame::continued){
+        const float weight=blend*ramp(1.f-2.f*h.stall)*ramp((span-10.f)/10.f);
+        if(weight>0){
+          row.approach[a]=weight;
+          row.lead[a]=std::lerp(row.lead[a],near_lead(row,a,ready,error[a],world[a]),weight);
+          const float entry=(1.f-ramp((ms(ready,segment_start_)-120.f)/40.f))*ramp((span-30.f)/10.f);
+          row.turn_cut[a]*=1.f-weight*(tight?1.f:entry);
+        }
       }
     }
     // Do not reverse an existing correction in anticipation of a crossing.
