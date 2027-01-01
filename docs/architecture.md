@@ -118,7 +118,15 @@ This is a delay compensator, not a prediction of an unseen target. The Kalman es
 
 `python_test.learn` prepares deduplicated, hash-bound review batches, checks image and manifest hashes and exports only explicitly reviewed decisions. It fine-tunes the local nano checkpoint in an independent directory. Single class `0=skull` includes all red skull icons; negatives require an explicit empty review. The export uses static normalized RGB `[1,3,S,S]`, ONNX opset 17, output `[1,5,N]` (cx,cy,w,h,skull). The existing two-class ONNX adapter and native runtime are separate. See `usage_zh.md` for launch and training commands.
 
-## Paired skulls (native default and offline)
+## 红蓝双标（2027-01-01，面板和录像共用）
+
+`python_test/skull_pair.py` 先在半分辨率红色对比图找同心环，再在原图右侧小范围找蓝环。用干净图标确定实心圆、外圈和中间留白的采样半径，不要求背景是黑色。小盾牌会把外环切开，因此允许非闭合外圈，仍检查三个区域。实测中心距约为彩色直径的 3.16 倍（含描边直径的 2.82 倍），按两侧平均彩色直径限制在 2.96–3.36 倍，同排偏差至多 max(2 px, 直径的 6%)。录像已包含实际缩放，不再另乘 0.9。沿用红蓝对比通道可复用现有原生降采样，省掉整帧 HSV 转换。
+
+红蓝中点为横坐标。设 D 为水平中心距、S 为完整显示器高度 / 1440，环标胸口向下偏移 `43.83754 × S × (D / (200 × S)) ^ 1.63759`。训练只用 `data/chest.csv` 中的 fit 行。该值是胸口估计，近距离图标在约 400 px 间距封顶，跳跃、侧身及俯仰会让同一间距对应多个高度。实时不加载人体模型。稳锁现场配置截取 1280×1280，筛选胸口范围 512×360。
+
+整帧未配到环标才走严格骷髅匹配，保留 `torso_drop` 的 curve394 局部修正。停用下述旧版低分补救，避免据点字母或飘字误触发；代价是旧骷髅严重遮挡时可能漏检。不在一帧内混合两套落点。启动日志 `ring_chest82+curve394` 表示可用路线，离线 CSV 的 `icon` 才是逐对类型。
+
+### 历史：旧骷髅路线与早期配置（含已停用的低分补救）
 
 `Pair.cmd` runs `python_test.skull_pair.detect_pairs` on full BGR frames. Each red hit (default 0.79) anchors a blue search to its right. The shared skull shape is matched at five sizes (90–110%) on blue-minus-green and dark-blue masked contrast maps. No separate blue assets or weights are needed. The normal path keeps horizontal span at 2.53–3.14 red diameters and row difference at most max(2 px, rounded 8% of that diameter). If no strict red candidate exists, use weaker hits from the same scan (default floor 0.50); these require a blue match scoring at least 0.54 and red/blue diameter ratio 0.78–1.22. This recovery path widens the gap search to 2.35–3.81 diameters. Blue color and shape are checked; overlapping blue centers are deduplicated. No region is excluded. Numbers identify pairs within a frame, not tracks.
 

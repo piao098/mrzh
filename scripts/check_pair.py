@@ -10,7 +10,7 @@ import numpy as np
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root))
 from python_test.skull import _opencv_peaks, _pattern, _templates
-from python_test.skull_pair import detect_pairs, live_points, torso_drop
+from python_test.skull_pair import chest_drop, detect_pairs, live_points, torso_drop
 
 
 def verify_pixels(executable):
@@ -84,9 +84,10 @@ def replay(proc, image):
 
 
 def verify(proc):
-    assert round(torso_drop(200,1440)) == 46
-    assert round(torso_drop(150,1080)) == 34
-    for x, y, blue in [(320,274,True),(360,300,True),(360,300,False),(280,220,True),(320,600,True)]:
+    assert round(torso_drop(200,1440)) == 52
+    assert round(torso_drop(150,1080)) == 39
+    assert np.all(np.diff([torso_drop(d,1440) for d in range(150,501)]) > 0)
+    for x, y, blue in [(320,268,True),(360,300,True),(360,300,False),(280,220,True),(320,600,True)]:
         image = badges(x,y,blue)
         count, px, py, dx, dy, _ = replay(proc,image)
         reference = detect_pairs(cv2.cvtColor(image, cv2.COLOR_BGRA2BGR), .79, .64,
@@ -94,12 +95,37 @@ def verify(proc):
         assert count == len(reference), (count, reference)
         if reference:
             assert (px, py) == (reference[0].torso_x, reference[0].torso_y)
-        if not blue or y+46 >= 640:
+        if not blue or y+52 >= 640:
             assert (count,px,py,dx,dy)==(0,-1,-1,0,0)
         else:
-            assert (count,px,py)==(1,x,y+46), (count,px,py)
+            assert (count,px,py)==(1,x,y+52), (count,px,py)
             assert np.sign([dx,dy]).tolist()==np.sign([px-320,py-320]).tolist()
     print("pair replay passed: center, motion signs, missing blue, reacquire, out-of-frame")
+
+
+def verify_rings(proc):
+    def draw(image, x, y, radius, colour):
+        for k, ink in [(1.1, (10, 5, 4)), (1, colour), (.68, (10, 5, 4)), (.27, colour)]:
+            cv2.circle(image, (x, y), round(k*radius), ink, -1)
+
+    assert round(chest_drop(150, 1080)) == 33
+    for gap, radius, drop in [(180, 28, 37), (400, 63, 136)]:
+        image = np.full((640, 640, 4), 60, np.uint8)
+        x, y = 320-gap//2, 240
+        draw(image, x, y, radius, (86, 72, 255))
+        cv2.circle(image, (x+round(.83*radius), y), round(.19*radius), (210, 140, 80), -1)
+        draw(image, x+gap, y+45, radius, (255, 153, 32))
+        assert replay(proc, image)[0] == 0, "cross-row match"
+        image[:, 320:] = 60
+        draw(image, x+gap, y, radius, (255, 153, 32))
+        result = replay(proc, image)
+        pairs = detect_pairs(cv2.cvtColor(image, cv2.COLOR_BGRA2BGR), screen_height=1440)
+        assert len(pairs) == 1 and pairs[0].red.evidence == "ring", pairs
+        assert result[:3] == (1, pairs[0].torso_x, pairs[0].torso_y), result
+        assert abs(result[1]-320) <= 1 and abs(result[2]-y-drop) <= 2, result
+        cv2.circle(image, (x, y), radius, (86, 72, 255), -1)
+        assert replay(proc, image)[0] == 0, "solid disc match"
+    print("ring replay passed: shield, row rejection, scale, BGR/BGRA, solid disc")
 
 
 def verify_margin(proc):
@@ -138,7 +164,8 @@ def verify_wide(proc, steady=False):
     for x,y,inside in [(640-w,640-h,True),(638+w,638+h,True),(638-w,640,False),
                        (640+w,640,False),(640,638-h,False),(640,640+h,False)]:
         image = np.full((1280,1280,4),60,np.uint8)
-        image[y-46-100:y-46+100,x-160:x+160] = badges(320,320)[220:420,160:480]
+        bar = y-round(torso_drop(200,1440))
+        image[bar-100:bar+100,x-160:x+160] = badges(320,320)[220:420,160:480]
         points = live_points(image,1280,1280,1440,.79,.64)
         assert [p[:2] for p in points] == [(x,y)], (x,y,points)
         assert replay(proc,image)[0] == int(inside), (x,y,inside)
@@ -193,6 +220,8 @@ if __name__ == "__main__":
         command=[sys.argv[1]] + (["--context"] if context else [])
         with subprocess.Popen(command,stdin=subprocess.PIPE,stdout=subprocess.PIPE,cwd=root) as process:
             (verify_margin if context else verify)(process)
+            if not context:
+                verify_rings(process)
             if len(sys.argv) == 4:
                 output=Path(sys.argv[3])
                 if context:

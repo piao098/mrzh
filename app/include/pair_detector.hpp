@@ -8,9 +8,9 @@ namespace mrzh {
 // Minimum support margin around accepted torso points at 1440p.
 // At the measured close-range cap D=446 and icon diameter=161, the horizontal
 // requirement is D/2 + diameter/2 ~= 304 px. The fitted vertical requirement
-// is a 172px drop plus the 81px icon radius.
+// is a 174px drop plus the 81px icon radius, rounded up to an even margin.
 inline constexpr int pair_capture_size=1000;
-inline constexpr CaptureMargin pair_margin{304,254};
+inline constexpr CaptureMargin pair_margin{304,256};
 struct PairFocus { int width{}, height{}; };
 struct PairStats {
   int red_candidates{}, blue_searches{}, blue_matches{}, outside_focus{};

@@ -175,12 +175,12 @@ def _planes(frame):
     return b, red, mask
 
 
-def detect(frame: np.ndarray, threshold: float = 0.79) -> list[Badge]:
+def detect(frame: np.ndarray, threshold: float = 0.79, *, planes=None) -> list[Badge]:
     """Find all visible badges without requiring a health bar or previous frame."""
     height, width = frame.shape[:2]
     if min(width, height) < 24:
         return []
-    b, red, mask = _planes(frame)
+    b, red, mask = _planes(frame) if planes is None else planes
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     scale_x, scale_y = width/red.shape[1], height/red.shape[0]
     patches, origins = [], []

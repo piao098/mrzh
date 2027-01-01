@@ -14,13 +14,31 @@ import cv2
 import numpy as np
 
 from .scan import IMAGES, read_image, save_image
-from .skull import Badge, _face, _pattern, detect as detect_red
+from .skull import Badge, _face, _pattern, _planes, detect as detect_red
+
+
+# Legacy skull corrections every 25 px from 175 to 475 at 1440p.
+# Fade back to the original power curve outside the measured interval.
+DROP_CORRECTION = (0., 6.1, 8.6, 4.4, -.4, 3.1, 7.1, 3.9, -1.4, -5., -.1, 2.8, 0.)
 
 
 def torso_drop(gap: int, screen_height: int) -> float:
-    """Power fit in full-screen pixel units. Cropping is not resizing."""
+    """Correct the vertical offset in full-screen units. Cropping is not resizing."""
     scale = screen_height / 1440.0
-    return scale * 45.56 * (gap / (200.0 * scale)) ** 1.657
+    d = gap / scale
+    drop = 45.56 * (d / 200.) ** 1.657
+    pos = (d - 175.) / 25.
+    if 0 <= pos < len(DROP_CORRECTION) - 1:
+        i = int(pos)
+        lo = DROP_CORRECTION[i]
+        drop += lo + (pos - i) * (DROP_CORRECTION[i+1] - lo)
+    return scale * drop
+
+
+def chest_drop(gap: int, screen_height: int) -> float:
+    """Ring centres to chest, fitted in 1440p display pixels by scripts/chest.py."""
+    scale = screen_height / 1440.
+    return scale * 43.83754 * (gap / (200. * scale)) ** 1.63759
 
 
 @dataclass(frozen=True)
@@ -44,8 +62,54 @@ class BadgePair:
     @property
     def torso_y(self) -> int | None:
         gap = self.blue_x - self.red.x
-        y = round(self.bar_y + torso_drop(gap, self.screen_height))
+        project = chest_drop if self.red.evidence == "ring" else torso_drop
+        y = round(self.bar_y + project(gap, self.screen_height))
         return y if 0 <= y < self.image_height else None
+
+
+# Radii relative to the coloured disc, measured on the clean ring icon.
+# Avoid the transparent gap and sample just inside each printed edge.
+_axis = (np.arange(32) - 15.5) / 16
+_radius = np.hypot(_axis[:, None], _axis)
+_dot = (_radius < .20).astype(np.uint8)
+_rim = ((_radius > .74) & (_radius < .93)).astype(np.uint8)
+_gap = ((_radius > .34) & (_radius < .62)).astype(np.uint8)
+
+
+def _rings(contrast, minimum, maximum, threshold):
+    mask = cv2.inRange(contrast, 64, 255)
+    for contour in cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
+        x, y, w, h = cv2.boundingRect(contour)
+        if not (minimum <= w <= maximum and .88*w <= h <= 1.12*w
+                # A shield may split the outer ring, leaving a C-shaped contour.
+                and cv2.contourArea(contour) > .20*w*h):
+            continue
+        patch = cv2.resize(mask[y:y+h, x:x+w], (32, 32))
+        dot = cv2.mean(patch, mask=_dot)[0] / 255
+        rim = cv2.mean(patch, mask=_rim)[0] / 255
+        gap = cv2.mean(patch, mask=_gap)[0] / 255
+        score = .25*dot + .5*rim + .25*(1-gap)
+        if dot >= .55 and rim >= .65 and gap < .40 and score >= threshold:
+            yield x+w/2, y+h/2, (w+h)/2, round(score, 4)
+
+
+def _ring_blue(frame, red, diameter, threshold):
+    # The horizontal span is ~3.16 coloured diameters (2.82 including outlines).
+    x0, y0 = max(0, red.x+int(2.18*diameter)), max(0, red.y-round(.72*diameter))
+    patch = frame[y0:red.y+round(.72*diameter), x0:red.x+round(4.1*diameter)]
+    if not patch.size:
+        return None
+    b, g, r = cv2.split(patch)[:3]
+    contrast = cv2.subtract(b, cv2.max(g, r))
+    best = None
+    for x, y, d, score in _rings(contrast, .88*diameter, 1.12*diameter, threshold):
+        cx, cy = x0+round(x), y0+round(y)
+        ratio = (cx-red.x) / ((diameter+d)*.5)
+        if 2.96 <= ratio <= 3.36 and abs(cy-red.y) <= max(2, .06*diameter):
+            rank = score - abs(ratio-3.16) - abs(cy-red.y)/diameter
+            if best is None or rank > best[0]:
+                best = rank, (cx, cy, round(d*1.12), score)
+    return best[1] if best else None
 
 
 @lru_cache(maxsize=128)
@@ -162,39 +226,46 @@ def detect_pairs(frame: np.ndarray, red_threshold: float = .79,
         pad = 2*round(64*screen_height/1440)
         red_area = frame[:bottom+pad, :right+pad]
     candidates = []
-    # detect_red deduplicates in descending score order. A weaker result can
-    # never suppress a strict hit, so one scan covers both previous passes.
-    floor = max(.48, red_threshold - .29) if red_threshold >= .70 else red_threshold
+    # Weak skull matches include point markers and damage text on ring footage.
+    # Only fall back on a positive skull identification.
     red_started = time.perf_counter()
-    hits = detect_red(red_area, floor)
-    red_ms = (time.perf_counter() - red_started) * 1000.0
-    red_candidates = [r for r in hits if r.score >= red_threshold] or hits
-    searches = matches = outside = 0
+    planes = _planes(red_area) if min(red_area.shape[:2]) >= 24 else None
+    rings = []
+    if planes is not None:
+        contrast = planes[1]
+        sx = red_area.shape[1] / contrast.shape[1]
+        sy = red_area.shape[0] / contrast.shape[0]
+        for x, y, d, score in _rings(contrast, 12, 94*screen_height/1440, red_threshold):
+            red = Badge(round(x*sx), round(y*sy), round(d*sx*1.12), score, False, "ring")
+            if red.x < right and red.y < bottom:
+                rings.append((red, d*sx))
+    ring_start = time.perf_counter()
+    for red, diameter in rings:
+        blue = _ring_blue(frame, red, diameter, blue_threshold)
+        if blue:
+            candidates.append(BadgePair(red, *blue, height, screen_height))
+    ring_ms = (time.perf_counter() - ring_start) * 1000.
+    red_candidates = [] if candidates else detect_red(red_area, red_threshold, planes=planes)
+    red_ms = (time.perf_counter() - red_started) * 1000.0 - ring_ms
+    searches, matches, outside = len(rings), len(candidates), 0
     blue_started = time.perf_counter()
     for red in red_candidates:
         if red.x >= right or red.y >= bottom:
             continue
-        relaxed_red = red.score < red_threshold
         searches += 1
-        blue = _best_blue(frame, red,
-                          min_gap_ratio=2.35 if relaxed_red else 2.53,
-                          max_gap_ratio=3.80 if relaxed_red else 3.13)
-        blue_floor = max(.54, blue_threshold - .10) if relaxed_red else blue_threshold
-        size_ratio = (blue[2] / red.diameter) if blue else 0.0
-        if (blue and blue[3] >= blue_floor and
-                (not relaxed_red or
-                 (red.score >= .49 and .78 <= size_ratio <= 1.22))):
+        blue = _best_blue(frame, red)
+        if blue and blue[3] >= blue_threshold:
             matches += 1
             pair = BadgePair(red, *blue, height, screen_height)
-            if focus_size is not None:
-                y = pair.torso_y
-                if y is None or not (left <= pair.torso_x < right and top <= y < bottom):
-                    outside += 1
-                    continue
             candidates.append(pair)
 
     accepted: list[BadgePair] = []
     for pair in sorted(candidates, key=lambda item: item.blue_score, reverse=True):
+        if focus_size is not None:
+            y = pair.torso_y
+            if y is None or not (left <= pair.torso_x < right and top <= y < bottom):
+                outside += 1
+                continue
         duplicate = any(
             np.hypot(pair.blue_x-old.blue_x, pair.blue_y-old.blue_y)
             < .42 * max(pair.blue_diameter, old.blue_diameter)
@@ -202,9 +273,9 @@ def detect_pairs(frame: np.ndarray, red_threshold: float = .79,
         )
         if not duplicate:
             accepted.append(pair)
-    blue_ms = (time.perf_counter() - blue_started) * 1000.0
+    blue_ms = (time.perf_counter() - blue_started) * 1000.0 + ring_ms
     if stats is not None:
-        stats.update(red_candidates=len(red_candidates), blue_searches=searches,
+        stats.update(red_candidates=len(red_candidates)+len(rings), blue_searches=searches,
                      blue_matches=matches, outside_focus=outside,
                      red_ms=red_ms, blue_ms=blue_ms)
     return sorted(accepted, key=lambda item: (item.bar_y, item.torso_x))
@@ -321,7 +392,7 @@ def scan_video(source: Path, output: Path, every: int, max_examples: int,
             writer = csv.writer(file)
             writer.writerow(("frame", "time_s", "pair", "red_x", "red_y", "red_score",
                              "blue_x", "blue_y", "blue_diameter", "blue_score",
-                             "torso_x", "torso_y", "red_diameter", "bar_x", "bar_y", "row_error"))
+                             "torso_x", "torso_y", "red_diameter", "bar_x", "bar_y", "row_error", "icon"))
             for frame_index in range(0, total, every):
                 if single:
                     frame = read_image(source)
@@ -341,7 +412,8 @@ def scan_video(source: Path, output: Path, every: int, max_examples: int,
                                      pair.blue_x, pair.blue_y, pair.blue_diameter,
                                      pair.blue_score, pair.torso_x if pair.torso_y is not None else None,
                                      pair.torso_y, pair.red.diameter, pair.torso_x, pair.bar_y,
-                                     abs(pair.red.y-pair.blue_y)))
+                                     abs(pair.red.y-pair.blue_y),
+                                     "ring" if pair.red.evidence == "ring" else "skull"))
                 if frame_index % (every * 100) == 0:
                     print(f"已扫描至 {frame_index}/{total} 帧，配对帧 {len(hits)}", flush=True)
     finally:
@@ -356,7 +428,7 @@ def scan_video(source: Path, output: Path, every: int, max_examples: int,
                "in_frame_estimates": sum(p.torso_y is not None for _, group in hits for p in group),
                "example_images": examples, "red_threshold": red_threshold,
                "blue_threshold": blue_threshold,
-               "torso_estimate": "power fit: 45.56 * (gap1440/200)^1.657, scaled by image height"}
+               "torso_estimate": "ring: chest82; skull: curve394; scaled by display height"}
     (output / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(summary, ensure_ascii=False, indent=2))
 

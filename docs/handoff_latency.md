@@ -1,6 +1,10 @@
 # 端到端延迟优化接手文档
 
-## 2027-01-01 仅保留位移键（当前）
+## 2027-01-01 同心环与胸口落点（当前）
+
+桌面「稳锁 MRZH」重启后应显示 `model=ring_chest82+curve394`，沿用 `sync_policy=far2 motion_keys=caps` 和现场标定。`scripts/chest.py` 从 `data/chest.csv` 重算曲线，附录像路径可输出 `runs/chest/replay.csv` 和验证图 `chest.jpg`。近处间距封顶、跳跃时重点看偏高或偏低，勿以配对数量代替贴合率。旧骷髅保留严格匹配和原 curve394，低分补救已关闭。回退时同时还原 `skull.py`、`skull_pair.py` 与测试及启动标识，保留现场 INI。
+
+## 2027-01-01 仅保留位移键
 
 桌面「稳锁 MRZH」沿用原入口，启动日志核对 `sync_policy=far2 motion_keys=caps`。空格不再影响预测或标定。只有 Caps Lock 按下会提示双轴短暂调整预测，不清空锁定或速度历史。无需重新标定。保留空格提示的前版为 `ff09b5c`。
 
