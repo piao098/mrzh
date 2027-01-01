@@ -36,13 +36,12 @@ float retention_lead(const SyncFrame& row,int a,float error,float span,float tre
 }
 }
 MotionKeys MotionHints::sample(unsigned held,SentMotion::Time now){
-  held&=MotionKeys::jump|MotionKeys::dash; // ignore retired bits in old traces
+  held&=MotionKeys::dash; // ignore retired bits in old traces
   MotionKeys k{held,held & ~previous_};
-  if(k.pressed&k.dash)changed_[0]=now;
-  if(k.pressed&(k.jump|k.dash))changed_[1]=now;
+  if(k.pressed)dash_pressed_=now;
   previous_=held;
-  for(int a=0;a<2;++a)if(changed_[a])
-    k.hint[a]=std::clamp((96.f-ms(now,*changed_[a]))/64.f,0.f,1.f);
+  if(dash_pressed_)
+    k.hint.fill(std::clamp((96.f-ms(now,*dash_pressed_))/64.f,0.f,1.f));
   return k;
 }
 SentMotion::Response SyncFrame::output_response(SentMotion::Response measured){

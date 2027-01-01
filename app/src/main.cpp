@@ -192,7 +192,7 @@ int main(int argc,char** argv){
     if(!overlay->available()){preview->set_overlay_available(false,overlay->unavailable_reason());active.overlay_enabled=false;}else overlay->set_enabled(active.overlay_enabled);
     hotkey.start_sampling();
   }
-  runtime_log("camera raw="+std::to_string(preview&&preview->raw_available())+" "+calibration.settings()+" sync_policy=far2");
+  runtime_log("camera raw="+std::to_string(preview&&preview->raw_available())+" "+calibration.settings()+" sync_policy=far2 motion_keys=caps");
   const auto calibration_error=[&](const std::exception& e){
     mouse_output.reset();runtime_log(e.what());calibration.stop(*pair,*preview,L"标定失败，请检查日志");
   };
@@ -327,7 +327,7 @@ int main(int argc,char** argv){
     if(active_game && (dual||calibration.running())){
       if(!hotkey.capturing()){
         using K=mrzh::MotionKeys;
-        const unsigned held=(hotkey.down(VK_SPACE)?K::jump:0u)|(hotkey.down(VK_CAPITAL)?K::dash:0u);
+        const unsigned held=hotkey.down(VK_CAPITAL)?K::dash:0u;
         row.sync.keys=hints.sample(held,row.ready);
       }else hints={};
       row.sync.hand=preview->hand.sample(row.ready,camera.hand);

@@ -18,8 +18,8 @@ def fit(rows):
     valid = ((t-t[start] >= 18) & (t-t[start] <= 45) &
              (invalid[end] == invalid[start]) & (t > t[0]+180))
     if data.shape[1] > 9:
-        # Ignore movement and its tail in calibration only, never in tracking.
-        busy = np.cumsum((data[:, 9].astype(int) & 12) != 0)
+        # Only the dash key (Caps Lock) invalidates calibration windows.
+        busy = np.cumsum((data[:, 9].astype(int) & 8) != 0)
         before = np.searchsorted(t, t[start]-400)
         valid &= busy[end] == np.r_[0, busy][before]
     # Exclude windows with activity from the other source, including its delay tail.

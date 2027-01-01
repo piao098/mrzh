@@ -58,7 +58,9 @@ int main(int argc,char** argv){
     for(int a=0;a<2;++a)error[a]+=before.visible[a]-after.visible[a]-anchor[a];
     const auto response=control.for_frame(age,clock_weight==2?track.timing_weight():1.f);
     SyncFrame z;
-    z.hand.visible=hand;z.hand.pending=pending;z.keys.hint=hint;
+    z.hand.visible=hand;z.hand.pending=pending;
+    // In older traces only X is dash-only; Y may also include a jump.
+    z.keys.hint.fill(hint[0]);
     if(!forecast)z.automatic=trial.sample(now,response);
     Detection point{error[0],error[1],error[0],error[1],1,1,BadgeCenters{0,0,gap,0}};
     const auto observed=track.observation(now,clock_weight?response.delay_ms-estimate.delay_ms:0.f);

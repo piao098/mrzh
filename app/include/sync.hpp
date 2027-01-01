@@ -20,7 +20,7 @@ struct Camera {
 // Physical key state only. A key transition can qualify an observed change,
 // never create a displacement or reset the track.
 struct MotionKeys {
-  enum : unsigned { jump=4, dash=8 };
+  static constexpr unsigned dash=8;
   unsigned held{},pressed{};
   SentMotion::XY hint{};
 };
@@ -29,7 +29,7 @@ class MotionHints {
   MotionKeys sample(unsigned held,SentMotion::Time now);
  private:
   unsigned previous_{};
-  std::array<std::optional<SentMotion::Time>,2> changed_{};
+  std::optional<SentMotion::Time> dash_pressed_;
 };
 struct SyncFrame {
   using XY=SentMotion::XY;

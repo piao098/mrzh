@@ -32,7 +32,7 @@ def load(path, start):
             fresh = 'fresh' in col or present or int(row[col['capture_skipped']]) or xy != last
             last = xy
             gap = int(row[col['blue_x']])-int(row[col['red_x']])
-            keys = (int(row[col['held']]) & 12) if 'held' in col else 0
+            keys = (int(row[col['held']]) & 8) if 'held' in col else 0
             rows.append([segment, i, int(restart), float(row[col['ready_ms']]), *xy,
                          *[float(row[col['camera_'+a]]) for a in 'xy'], gap, keys, int(bool(fresh)),
                          int(present or 'fresh' in col), *[float(row[col[k+'_'+a]])
@@ -76,7 +76,7 @@ def main():
         if mode=='no_keys':
             a[:,7] = 0
         elif mode=='synthetic_stress':
-            a[:,7] = 4*(index%7==0)+8*(index%11==0)
+            a[:,7] = 8*(index%11==0)
         elif not a[:,7].any():
             continue
         stream = io.StringIO()

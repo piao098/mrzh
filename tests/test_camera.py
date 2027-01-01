@@ -19,7 +19,7 @@ class CalibrationTest(unittest.TestCase):
         actual = fit(rows)
         np.testing.assert_allclose(actual[:, :2], [[.72,.85],[.44,.60]], atol=.02)
         np.testing.assert_allclose(actual[:, 2:], [[44,20],[56,20]], atol=2)
-        moving = np.column_stack([rows, np.where(t >= 7400, 4, 3)])
+        moving = np.column_stack([rows, np.where(t >= 7400, 8, 7)])
         filtered = fit(moving)
         np.testing.assert_allclose(filtered[0], actual[0])
         self.assertFalse(filtered[1].any())

@@ -152,10 +152,13 @@ int main(){
     assert(step(40,{point(35,460)}) && z.hold_delta[0]==0);
     MotionHints hints;
     using K=MotionKeys;
-    assert(hints.sample(K::jump,now).hint==SentMotion::XY({0,1}));
-    assert(hints.sample(K::jump,now+milliseconds(120)).hint==SentMotion::XY{});
-    assert(hints.sample(K::dash,now+milliseconds(128)).hint==SentMotion::XY({1,1}));
-    assert(hints.sample(K::dash,now+milliseconds(240)).pressed==0);
+    constexpr unsigned old_space=4;
+    assert(hints.sample(old_space,now).hint==SentMotion::XY{});
+    const auto dash=hints.sample(K::dash|old_space,now+milliseconds(128));
+    assert(dash.held==K::dash && dash.pressed==K::dash && dash.hint==SentMotion::XY({1,1}));
+    assert(hints.sample(K::dash,now+milliseconds(192)).hint==SentMotion::XY({.5f,.5f}));
+    const auto held_dash=hints.sample(K::dash|old_space,now+milliseconds(240));
+    assert(!held_dash.pressed && held_dash.hint==SentMotion::XY{});
     const auto retired=hints.sample(3u,now+milliseconds(248));
     assert(!retired.held && !retired.pressed && retired.hint==SentMotion::XY{});
     // Real drift stays constant despite alternating key states and pointer-only grabs.
@@ -164,7 +167,7 @@ int main(){
     int events=0;
     for(int i=0;i<1000;++i){
       const auto t=now+milliseconds(8*i);
-      const unsigned held=(i%7==0?K::jump:0)|(i%11==0?K::dash:0);
+      const unsigned held=(i%7==0?old_space:0)|(i%11==0?K::dash:0);
       SyncFrame plain,active;
       active.keys=hints.sample(held,t);
       events+=active.keys.pressed!=0;
@@ -178,7 +181,7 @@ int main(){
       assert(repeat.state==SyncFrame::repeated);
     }
     std::cout<<"1000 fresh + 1000 repeats, key edge frames="<<events<<", lock interruptions=0, command differences=0\n";
-    for(auto key:{K::jump,K::dash}){
+    for(auto key:{old_space,K::dash}){
       SyncTrack clean,assisted;
       for(int i=0;i<12;++i){
         const auto t=now+milliseconds(8*i);
@@ -189,7 +192,7 @@ int main(){
         assert(assisted.update({d},{},1,true,112,t,50,b));
         assert(a.velocity==b.velocity && a.state==b.state);
         for(int axis=0;axis<2;++axis){
-          const bool affected=key==K::dash || axis==1;
+          const bool affected=key==K::dash;
           if(i==7 && affected)assert(b.lead[axis]<a.lead[axis] && b.lead[axis]>=.699f*a.lead[axis]);
           if(!affected || i==11)assert(a.lead[axis]==b.lead[axis]);
         }

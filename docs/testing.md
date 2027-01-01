@@ -1,5 +1,11 @@
 # Testing
 
+## 2027-01-01 只保留 Caps Lock 位移提示
+
+`scripts/test_all.ps1` 全部通过（`runs/caps-test.log`）。匀速模拟 1000 新帧和 1000 重复帧，每 7 帧插入旧空格位、每 11 帧插入 Caps Lock，识别 91 次按下，断锁和指令差异均为 0。急减速模拟中空格与无按键的两轴提前量一致，Caps Lock 仍可收短两轴预测，长按不续期。标定测试确认旧空格位不再排除样本。
+
+`scripts/run_cpp.ps1 --headless --frames 12` 重建桌面原入口 `build_diag/mrzh_live.exe`，日志确认 `sync_policy=far2 motion_keys=caps`，禁用输入，正常结束（`runs/caps-entry.log`）。本次未做实战测试。
+
 ## 2027-01-01 远距横向 75%（far2）与近距进圈诊断
 
 沿用下节 4 场 5 段，在固定 32 ms 场景下重新比较 `5dd1245` 的 `runs/far/far1.exe` 和桌面构建的 `build_diag/tracking.exe`。远距较大反向 4.51 → 4.10 次/秒，屏幕偏差过中心 12.13 → 11.99 次/秒，连续贴合 29.32% → 29.64%，200 ms 追回 46/53 → 45/53。仅看 14:16 场次回放，远距较大反向 4.12 → 3.77 次/秒，200 ms 追回均为 20/22。五段近距连续贴合均值仍为 7.09%。这是调参数据复核，不代表实战效果。
