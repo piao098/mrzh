@@ -155,7 +155,7 @@ int main(int argc,char** argv){
       active.confidence,active.iou,config.get_bool("model","use_cuda",true)&&!force_cpu);
   }
   const std::string provider=paired?"skull_pair":person->provider();
-  const std::string detector_name=paired?"ring_chest82+curve394+arc24":model.string();
+  const std::string detector_name=paired?"ring_chest82+curve394+arc24+down18":model.string();
   mrzh::AimmyPointerMotion controller(movement_path(active.movement_path),active.aimmy_sensitivity,active.ema_enabled,active.ema_smoothing,active.exponential_edge_boost,active.exponential_min_speed);std::mt19937 jitter_rng(std::random_device{}());
   mrzh::KalmanTracker tracker(active.process_noise,active.measurement_noise);mrzh::TargetLock target_lock;
   mrzh::SyncTrack sync;
@@ -253,7 +253,10 @@ int main(int argc,char** argv){
   mrzh::Frame frame,incoming; // retain the previous crop by swapping buffers
   std::uint64_t capture_cursor=0;
   unsigned timeouts=0;
+  double pump_ms=0,settings_ms=0,prior_calibration_ms=0,prior_visual_ms=0;
+  const auto elapsed_ms=[](auto start,auto end){return std::chrono::duration<double,std::milli>(end-start).count();};
   while(frame_limit<=0||frames<frame_limit){
+   const auto pump_start=std::chrono::steady_clock::now();
    if(preview&&!preview->pump()){runtime_log("normal exit requested: "+utf8(preview->close_reason()));break;}
    if(preview&&preview->consume_bind_request()){
     if(calibration.running())calibration.stop(*pair,*preview,L"重新绑定，标定取消");
@@ -265,6 +268,7 @@ int main(int argc,char** argv){
    if(preview&&hotkey.capturing())hotkey.poll_capture();
    const int previous_path=active.movement_path;
    const auto loop_start=std::chrono::steady_clock::now();
+   pump_ms+=elapsed_ms(pump_start,loop_start);
    if(preview&&loop_start-panel_refresh_previous>=std::chrono::milliseconds(20)){
     panel_refresh_previous=loop_start;
     preview->set_hotkey_status(hotkey.enabled(),mrzh::Hotkey::name(hotkey.key()),hotkey.capturing());
@@ -300,6 +304,7 @@ int main(int argc,char** argv){
    }
    mrzh::FrameTrace row{};
    row.grab_start=std::chrono::steady_clock::now();
+   settings_ms+=elapsed_ms(loop_start,row.grab_start);
    std::string error;mrzh::CaptureResult capture_result=mrzh::CaptureResult::frame;
    if(latest_capture){
     const auto event=latest_capture->next(incoming,capture_cursor,error,true);
@@ -425,8 +430,12 @@ int main(int argc,char** argv){
    row.width=frame.width;row.height=frame.height;row.focus=pair_focus.width;row.focus_height=pair_focus.height;
    row.detections=static_cast<int>(detections.size());row.target=target;
    row.control_x=control_x;row.control_y=control_y;row.settings=active;
+   row.pump_ms=pump_ms;row.settings_ms=settings_ms;
+   row.prior_calibration_ms=prior_calibration_ms;row.prior_visual_ms=prior_visual_ms;
+   pump_ms=settings_ms=prior_calibration_ms=prior_visual_ms=0;
    trace.record(row);
    if(calibration.running() && active_game && desktop_update){
+    const auto calibration_start=std::chrono::steady_clock::now();
     try{
       if(calibration.process(*pair,*preview,frame,row.ready,input_read,row.sync,persist)){
         reset_pair();
@@ -434,7 +443,9 @@ int main(int argc,char** argv){
         runtime_log("calibration ended "+calibration.settings()+" samples="+std::to_string(calibration.sample_count()));
       }
     }catch(const std::exception& e){calibration_error(e);}
+    prior_calibration_ms=elapsed_ms(calibration_start,std::chrono::steady_clock::now());
    }
+   const auto visual_start=std::chrono::steady_clock::now();
    if(preview&&row.sync.fresh){mouse_diagnostic.record(hotkey.enabled(),output_armed,detections,target,control_x,control_y,move_result,mouse_output);if(now-diagnostic_previous>=std::chrono::seconds(1)){mouse_diagnostic_log(mouse_diagnostic.summary());mouse_diagnostic.reset(mouse_output);diagnostic_previous=now;}}
    if(preview&&row.sync.fresh&&now-visual_refresh_previous>=std::chrono::milliseconds(33)){
     visual_refresh_previous=now;
@@ -446,6 +457,7 @@ int main(int argc,char** argv){
     if(preview)preview->update(frame,detections,target,predicted,control_x,control_y,inference_ms,provider);
     if(overlay){const auto sent=mouse_output.last_delta();overlay->update(detections,target,predicted,hotkey.enabled(),control_x,control_y,active.aimmy_sensitivity,active.ema_smoothing,active.ema_enabled,sent[0],sent[1],inference_ms);}
    }
+   prior_visual_ms=elapsed_ms(visual_start,std::chrono::steady_clock::now());
   }
   latest_capture.reset();
   if(preview){if(mouse_diagnostic.frames>0)mouse_diagnostic_log(mouse_diagnostic.summary());mouse_diagnostic_log("session stopped");active=preview->settings();if(!same_panel(active,saved)||hotkey.key()!=saved_hotkey)persist();}

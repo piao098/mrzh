@@ -303,3 +303,10 @@ On `model-training`, videos 2–3 and video 4 were processed in disjoint runs un
 The 1000-frame review package was used as a candidate body-label source, while only 122 original body-positive frames and three original empty-label frames are human-confirmed. `scripts/train_mrzh_data.py` assigns whole 12-second video segments to validation, keeps only human-confirmed frames there, and excludes training frames within four seconds of validation images. The original MRZH ONNX detector proposes head boxes with confidence at least 0.80 inside the upper portion of accepted body boxes. These are pseudo-labels, not human head annotations. Training starts from `models/teacher/csgo_s.pt` and preserves the two-class `head, body` output contract. The exported candidate remains separate from `models/mrzh-fix.onnx` because held-out human body performance fell below the baseline. For the user's supervised field trial, `configs/default.ini` selects `models/mrzh-candidate.onnx`; switching that one path back to `models/mrzh-fix.onnx` restores the original detector. The game installation is unaffected.
 
 `scripts/cleanup_old_images.py` removes generated pictures in prior `runs` directories and four superseded desktop review packages. It preserves the current thousand-frame review package, its ZIP, source videos, model weights, review JSON, a manifest of removed paths, and a copy of the three human-confirmed negatives. The script requires an explicit `--apply` argument.
+
+## 2027-01-02 标定与面板延迟
+
+- `python_test/camera.py` 在调用期间从借用的 BGRA 帧生成 320×320 独立灰度图。单后台线程只做相邻图像相关计算，按原顺序累计位置。最多挂起 8 项，队列满时等待最早结果，结束时排空后沿用原 CSV 和拟合；不把原始全帧引用交给后台线程。
+- 面板仍由窗口所属线程绘制。小尺寸 32 位 DIB 内存位图失败时使用旧的兼容位图；只刷新预览区域，最小化时不请求重绘，热键状态和输出文字（含警告颜色）有变化才更新。采集复制、优先级、识别和控制逻辑保持原路径。
+- `frames.csv` 末尾追加 `pump_ms`（窗口消息、输入和绑定）、`settings_ms`（配置刷新和取图前处理）、`prior_calibration_ms` 和 `prior_visual_ms`（前一帧标定和诊断/预览提交）。真正的窗口绘制在消息泵内。前两项在等待空转时跨循环累计；不能再与 `consumer_wait_ms` 直接相加。
+- `scripts/response.py` 仅读取程序标定及同目录的帧、发送记录，校验发送序列与两个时钟，按画面呈现时间报告。跳帧分层用于解释观测偏差。呈现是桌面更新时刻，不代表引擎内部产帧或屏幕发光。回退时恢复本阶段相关文件，追加列之前的帧表仍可复算（需要带 present_ms 的标定）。

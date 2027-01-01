@@ -1,5 +1,7 @@
 """Foreground-only, user-started camera calibration. No mouse output or image files."""
 from pathlib import Path
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 import csv
 import cv2 as cv
 import numpy as np
@@ -107,22 +109,50 @@ class Session:
         self.previous = None
         self.screen = np.zeros(2)
         self.window = cv.createHanningWindow((320, 320), cv.CV_32F)
+        # One worker preserves the order of adjacent frames. The native BGRA
+        # buffer is borrowed for sample() only; never enqueue a view of it.
+        self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix='camera')
+        self.pending = deque()
+        self.backpressure = 0
+
+    def _collect(self):
+        job, row, width, height = self.pending.popleft()
+        quality = 0.
+        if job is not None:
+            shift, quality = job.result()
+            if np.isfinite(shift).all() and np.isfinite(quality) and max(map(abs, shift)) < 42:
+                self.screen -= np.array(shift)*[width/320, height/320]
+            else:
+                quality = 0.
+        row[6:9] = [*self.screen, quality]
+        self.rows.append(row)
+
+    def close(self):
+        self.worker.shutdown(wait=True, cancel_futures=True)
+        self.pending.clear()
 
     def sample(self, pixels, width, height, ready, read, hx, hy, ax, ay, motion=0, sent=0, presented=-1):
         frame = np.frombuffer(pixels, np.uint8).reshape(height, width, 4)
         small = cv.resize(frame, (320, 320), interpolation=cv.INTER_AREA)
         gray = cv.cvtColor(small, cv.COLOR_BGRA2GRAY).astype(np.float32)
-        quality = 0.
-        if self.previous is not None:
-            shift, quality = cv.phaseCorrelate(self.previous, gray.copy(), self.window)
-            if np.isfinite(shift).all() and np.isfinite(quality) and max(map(abs, shift)) < 42:
-                self.screen -= np.array(shift)*[width/320, height/320]
-            else:
-                quality = 0.
+        while self.pending and (self.pending[0][0] is None or self.pending[0][0].done()):
+            self._collect()
+        # Bound memory and never silently drop a send or reorder timestamps.
+        if len(self.pending) >= 8:
+            self.backpressure += 1
+            self._collect()
+        job = None if self.previous is None else self.worker.submit(
+            cv.phaseCorrelate, self.previous, gray.copy(), self.window)
+        row = [ready, read, hx, hy, ax, ay, 0., 0., 0., motion, sent, presented]
+        self.pending.append((job, row, width, height))
         self.previous = gray
-        self.rows.append([ready, read, hx, hy, ax, ay, *self.screen, quality, motion, sent, presented])
 
     def finish(self):
+        try:
+            while self.pending:
+                self._collect()
+        finally:
+            self.close()
         path = self.folder / f'calibration-{int(self.rows[0][0])}.csv'
         with path.open('w', newline='') as file:
             writer = csv.writer(file)

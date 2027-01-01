@@ -61,6 +61,7 @@ class PreviewWindow {
   const Frame* frame_{}; std::vector<Detection> detections_; std::optional<Detection> target_; std::optional<std::array<float,2>> predicted_;
   float control_x_{},control_y_{}; double inference_ms_{}; std::string provider_;
   bool open_{true},save_request_{false},reset_request_{false},bind_request_{false},aim_enabled_{false},binding_{false},output_warning_{false};
-  std::wstring close_reason_;
+  std::wstring close_reason_,hotkey_name_,output_text_;
+  bool hotkey_initialized_{};
 };
 }

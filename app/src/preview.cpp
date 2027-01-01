@@ -18,7 +18,16 @@ PreviewWindow::PreviewWindow(int width,int height,int window_x,int window_y,cons
   RECT rect{0,0,width+kPanelWidth,std::max(height,1010)};AdjustWindowRect(&rect,WS_OVERLAPPEDWINDOW,FALSE);
   window_=CreateWindowExW(0,name,L"MRZH 辅瞄控制面板",WS_OVERLAPPEDWINDOW|WS_VISIBLE,window_x,window_y,rect.right-rect.left,rect.bottom-rect.top,nullptr,nullptr,cls.hInstance,this);
   if(!window_)throw std::runtime_error("control window creation failed");
-  HDC window_dc=GetDC(window_);frame_dc_=CreateCompatibleDC(window_dc);frame_bitmap_=CreateCompatibleBitmap(window_dc,preview_width_,preview_height_);ReleaseDC(window_,window_dc);
+  HDC window_dc=GetDC(window_);
+  frame_dc_=CreateCompatibleDC(window_dc);
+  BITMAPINFO info{};
+  auto& header=info.bmiHeader;
+  header.biSize=sizeof(header);header.biWidth=preview_width_;header.biHeight=-preview_height_;
+  header.biPlanes=1;header.biBitCount=32;header.biCompression=BI_RGB;
+  void* pixels=nullptr;
+  frame_bitmap_=CreateDIBSection(window_dc,&info,DIB_RGB_COLORS,&pixels,nullptr,0);
+  if(!frame_bitmap_)frame_bitmap_=CreateCompatibleBitmap(window_dc,preview_width_,preview_height_);
+  ReleaseDC(window_,window_dc);
   if(!frame_dc_||!frame_bitmap_){if(frame_bitmap_)DeleteObject(frame_bitmap_);if(frame_dc_)DeleteDC(frame_dc_);frame_bitmap_=nullptr;frame_dc_=nullptr;throw std::runtime_error("preview back buffer creation failed");}
   frame_old_bitmap_=SelectObject(frame_dc_,frame_bitmap_);SetStretchBltMode(frame_dc_,COLORONCOLOR);
   int y=12;
@@ -99,11 +108,28 @@ PanelSettings PreviewWindow::settings() const{PanelSettings result;result.confid
 bool PreviewWindow::consume_save_request(){const bool value=save_request_;save_request_=false;return value;}bool PreviewWindow::consume_reset_request(){const bool value=reset_request_;reset_request_=false;return value;}bool PreviewWindow::consume_bind_request(){const bool value=bind_request_;bind_request_=false;return value;}
 bool PreviewWindow::output_armed() const{return SendMessageW(output_enable_,BM_GETCHECK,0,0)==BST_CHECKED;}
 void PreviewWindow::set_output_armed(bool enabled){SendMessageW(output_enable_,BM_SETCHECK,enabled?BST_CHECKED:BST_UNCHECKED,0);}
-void PreviewWindow::set_hotkey_status(bool enabled,const std::wstring& name,bool binding){aim_enabled_=enabled;binding_=binding;SetWindowTextW(status_,enabled?L"辅瞄：已开启":L"辅瞄：已关闭");const std::wstring label=binding?L"开关键：请按键...":L"点按切换："+name;SetWindowTextW(hotkey_label_,label.c_str());SetWindowTextW(bind_button_,binding?L"按 Esc 取消":L"绑定按键");InvalidateRect(status_,nullptr,TRUE);}
-void PreviewWindow::set_output_status(const std::wstring& text,bool warning){output_warning_=warning;SetWindowTextW(output_status_,text.c_str());InvalidateRect(output_status_,nullptr,TRUE);}
+void PreviewWindow::set_hotkey_status(bool enabled,const std::wstring& name,bool binding){
+  if(hotkey_initialized_&&aim_enabled_==enabled&&binding_==binding&&hotkey_name_==name)return;
+  hotkey_initialized_=true;aim_enabled_=enabled;binding_=binding;hotkey_name_=name;
+  SetWindowTextW(status_,enabled?L"辅瞄：已开启":L"辅瞄：已关闭");
+  const std::wstring label=binding?L"开关键：请按键...":L"点按切换："+name;
+  SetWindowTextW(hotkey_label_,label.c_str());SetWindowTextW(bind_button_,binding?L"按 Esc 取消":L"绑定按键");
+  InvalidateRect(status_,nullptr,TRUE);
+}
+void PreviewWindow::set_output_status(const std::wstring& text,bool warning){
+  if(output_warning_==warning&&output_text_==text)return;
+  output_warning_=warning;output_text_=text;
+  SetWindowTextW(output_status_,text.c_str());InvalidateRect(output_status_,nullptr,TRUE);
+}
 void PreviewWindow::set_overlay_available(bool available,const std::wstring& reason){EnableWindow(overlay_enable_,available?TRUE:FALSE);if(!available){SendMessageW(overlay_enable_,BM_SETCHECK,BST_UNCHECKED,0);const std::wstring text=reason.empty()?L"游戏画面悬浮识别框（不可用）":L"悬浮识别框不可用："+reason;SetWindowTextW(overlay_enable_,text.c_str());}}
 void PreviewWindow::update_labels(){const PanelSettings s=settings();EnableWindow(exponential_min_speed_,s.movement_path==static_cast<int>(AimmyPath::exponential));const std::array<std::wstring,11> labels{value_text(paired_?L"红骷髅匹配阈值":L"识别置信度",s.confidence,2),value_text(paired_?L"蓝骷髅匹配阈值":L"重复框合并阈值",s.iou,2),value_text(L"Aimmy 灵敏度（低=快）",s.aimmy_sensitivity,2),value_text(L"Aimmy 随机抖动",s.mouse_jitter,0),value_text(L"EMA 平滑强度（高=快）",s.ema_smoothing,2),value_text(L"指数边缘倍率",s.exponential_edge_boost,1),value_text(L"原版指数最低速度",s.exponential_min_speed,1),value_text(L"垂直（Y）速度倍率",s.y_rate_multiplier,2),value_text(L"单帧最大速度",s.max_speed,0),value_text(L"运动预测噪声",s.process_noise,0),value_text(L"检测测量噪声",s.measurement_noise,0)};for(int i=0;i<11;++i)SetWindowTextW(GetDlgItem(window_,kFirstSlider+100+i),labels[i].c_str());}
-void PreviewWindow::update(const Frame& frame,const std::vector<Detection>& detections,const std::optional<Detection>& target,const std::optional<std::array<float,2>>& predicted,float cx,float cy,double inference_ms,const std::string& provider){frame_=&frame;detections_=detections;target_=target;predicted_=predicted;control_x_=cx;control_y_=cy;inference_ms_=inference_ms;provider_=provider;InvalidateRect(window_,nullptr,FALSE);}
+void PreviewWindow::update(const Frame& frame,const std::vector<Detection>& detections,const std::optional<Detection>& target,const std::optional<std::array<float,2>>& predicted,float cx,float cy,double inference_ms,const std::string& provider){
+  if(IsIconic(window_))return;
+  frame_=&frame;detections_=detections;target_=target;predicted_=predicted;
+  control_x_=cx;control_y_=cy;inference_ms_=inference_ms;provider_=provider;
+  RECT image{0,0,preview_width_,preview_height_};
+  InvalidateRect(window_,&image,FALSE);
+}
 void PreviewWindow::paint(HDC dc){
   RECT area{0,0,preview_width_,preview_height_};FillRect(frame_dc_,&area,static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
   if(frame_&&!frame_->bgra.empty()){
