@@ -40,6 +40,7 @@ struct SyncFrame {
   float age_ms{},near_factor{},far_factor{};
   XY restraint{},pursuit{};
   XY hold_delta{},catchup_gain{},stall{},turn_cut{};
+  float near_chase_y{}; // blend weight before turn reduction and send limits
   bool fresh{true},tracking_active{true};
   SentMotion::XY pending() const{return {automatic.pending[0]+hand.pending[0],automatic.pending[1]+hand.pending[1]};}
   static SentMotion::Response output_response(SentMotion::Response measured);
@@ -81,7 +82,7 @@ class SyncTrack {
   std::array<Point,16> samples_{};
   int count_{};
   std::optional<Detection> last_;
-  Time last_time_{};
+  Time last_time_{},segment_start_{};
   XY last_camera_{},velocity_{},lag_ms_{};
   bool missing_{};
 };

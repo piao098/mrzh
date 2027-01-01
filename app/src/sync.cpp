@@ -98,6 +98,13 @@ SyncFrame::XY SyncFrame::drive(AimmyPointerMotion& controller,SentMotion::Respon
       if(std::abs(catchup)>std::abs(out[a]))out[a]=std::lerp(out[a],catchup,pursuit[a]);
     }
   }
+  // Fast vertical response replaces a weaker request. The sender still
+  // applies the original shared budget, including all outstanding motion.
+  if(near_chase_y>0.f){
+    const float residual=SentMotion::residual(command[1],credit[1]);
+    const float chase=residual*std::min(dt*80.f,.65f)/response.scale[1]*y_scale;
+    if(std::abs(chase)>std::abs(out[1]))out[1]=std::lerp(out[1],chase,near_chase_y);
+  }
   // Ease repeated corrections on small targets, keeping the first move
   // after acquisition or a gap intact. Scale before fractional accumulation.
   if(state==continued && far_factor>0.f){
@@ -162,6 +169,7 @@ std::optional<Detection> SyncTrack::update(const std::vector<Detection>& points,
   row.far_factor=selected->badges?ramp((320.f-gap(*selected))/100.f):0.f;
   if(!last_ || missing_ || row.age_ms>48.f || !lock){
     count_=0;
+    segment_start_=ready;
     history_={};
     lag_ms_={};
   }
@@ -251,6 +259,13 @@ std::optional<Detection> SyncTrack::update(const std::vector<Detection>& points,
       break;
     }
   }
+  // Only confirmed close ring tracks. Fade in before the 396 px plateau
+  // so a one-pixel badge change cannot switch the controller abruptly.
+  const float close=remember && count_ && selected->badges && selected->badges->ring ?
+      ramp((gap(*selected)-360.f)/36.f):0.f;
+  // Let the first approach turn freely until contact. Use elapsed track
+  // time, independent of how quickly the sample buffer fills.
+  const float settle=std::max(contact,ramp((ms(ready,segment_start_)-90.f)/30.f));
   for(int a=0;a<2;++a){
     // Short-window velocity still drives association. Only extrapolate
     // through the centre if the longer path really moved in that direction.
@@ -258,8 +273,8 @@ std::optional<Detection> SyncTrack::update(const std::vector<Detection>& points,
     auto& h=history_[a];
     const auto sent=row.automatic.counts[a]-previous_counts_[a];
     previous_counts_[a]=row.automatic.counts[a];
-    // Only attenuate a second quick reversal. The first turn and a large
-    // displacement retain full authority. Counts are sampled on the next frame.
+    // The common guard attenuates a second quick reversal. Close rings
+    // also ease the first counterstep after a large actual send.
     if(remember && count_){
       h.since_send+=row.age_ms;
       h.since_turn+=row.age_ms;
@@ -323,6 +338,18 @@ std::optional<Detection> SyncTrack::update(const std::vector<Detection>& points,
       const float dt=std::min(row.age_ms,16.f);
       lag_ms_[a]=std::clamp(lag_ms_[a]+dt*(1.f-4.f*row.closing[a]-3.f*h.stall),0.f,160.f);
       row.catchup_gain[a]=16.f*(lag_ms_[a]/160.f);
+    }
+    if(close>0.f){
+      if(error[a]*h.direction<0){
+        const float back=ramp((150.f-h.since_send)/70.f)*ramp((80.f-d)/30.f);
+        row.turn_cut[a]=std::max(row.turn_cut[a],close*.95f*back*settle);
+      }
+      if(a==1){
+        // Start gently; a sustained same-side offset earns the full rate.
+        // Back off on approach or when the camera may be unresponsive.
+        const float support=std::lerp(1.f,ramp((lag-4.f)/20.f),.65f);
+        row.near_chase_y=close*ramp(d/20.f)*support*(1.f-row.closing[a])*ramp(1.f-2.f*h.stall);
+      }
     }
     // Do not reverse an existing correction in anticipation of a crossing.
     const float requested=error[a]+row.lead[a];

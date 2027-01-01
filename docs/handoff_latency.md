@@ -1,6 +1,10 @@
 # 端到端延迟优化接手文档
 
-## 2027-01-01 无响应保护 guard1（当前）
+## 2027-01-01 近距快追 near1（当前）
+
+桌面「稳锁 MRZH」→ MRZH.exe → scripts/run_cpp.ps1 → build_diag/mrzh_live.exe，启动日志 `sync_policy=near1 motion_keys=caps`。现场配置、标定沿用。下次用 `scripts/quality.py <轨迹目录> --bench`，对照 `near_chase_y`、`turn_cut_x/y`、`stall_y` 和 moves.csv；优先核对近距 20/40 px 时间、200 ms 进圈、换向后的往返和受控恢复。第二段进圈及延迟较大时的往返仍有风险。实战命中需同步射击、命中记录。回退可在独立工作树用 `50eaad8` 对应 sync.hpp、sync.cpp、trace.cpp、main.cpp 和 test_core.cpp 并全量重编，保留现场 INI。
+
+## 2027-01-01 无响应保护 guard1（历史）
 
 桌面「稳锁 MRZH」对应 `build_diag/mrzh_live.exe`，识别 `sync_policy=guard1 motion_keys=caps`。复用现场 INI、90% 环标和胸口曲线。检查 `stall_x/y`、`catchup_gain_x/y`、`turn_cut_x/y` 与 moves.csv 实际输出。优先按已知受控起止时间核对解控后 50 ms 输出、首次回到 20 px 内的时间、正常追踪误触发、反复穿越中心和分距离连续贴合。回放结果和局限见 testing.md；回退到 `fa4be88` 的 sync.hpp、sync.cpp、main.cpp、trace.cpp 和 test_core.cpp 后重新编译，保留现场配置。
 

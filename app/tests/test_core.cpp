@@ -156,6 +156,44 @@ int main(){
       for(int t=0;t<=300;t+=10)assert(step(t,{point(40,200)}));
       assert(z.catchup_gain[0]==0);
     }
+    // Close rings accelerate a confirmed vertical offset, not the first
+    // frame, a closing gap, or motion already covered by pending credit.
+    {
+      auto ring=point(0,400);
+      ring.badges->ring=true;
+      ring.y1=ring.y2=40;
+      track.reset();
+      assert(step(0,{ring}) && z.near_chase_y==0);
+      assert(step(10,{ring}) && z.near_chase_y>.99f);
+      auto request=[&](SyncFrame sample){
+        AimmyPointerMotion c(AimmyPath::sync,.68f,true,1,4,2);
+        return sample.drive(c,{{.267821f,.360911f},32,30},.01f,1)[1];
+      };
+      auto normal=z;normal.near_chase_y=0;
+      assert(request(z)>request(normal));
+      z.hand.pending[1]=40;
+      assert(request(z)==0);
+      z={};z.automatic.counts[1]=-10;
+      assert(track.update({ring},{},1,true,112,now+milliseconds(15),32,z));
+      assert(z.turn_cut[1]==0); // allow a turn before first contact
+      ring.y1=ring.y2=20;
+      z={};z.automatic.counts[1]=-10;
+      assert(track.update({ring},{},1,true,112,now+milliseconds(20),32,z));
+      assert(z.near_chase_y==0);
+      z={};z.automatic.counts[1]=-10;
+      assert(track.update({ring},{},1,true,112,now+milliseconds(30),32,z));
+      assert(z.turn_cut[1]>.9f && z.turn_cut[0]==0);
+      ring.badges->ring=false;
+      assert(step(40,{ring}) && z.near_chase_y==0);
+      ring.badges->ring=true;
+      track.reset();
+      for(int i=0;i<=10;++i){
+        ring.y1=ring.y2=60;
+        z={};z.automatic.visible[1]=i*5.f;
+        assert(track.update({ring},{},1,true,112,now+milliseconds(10*i),32,z));
+      }
+      assert(z.stall[1]>.5f && z.near_chase_y==0);
+    }
     // A frozen view must shed extra gain without cancelling position feedback.
     // A real manual countermove must not look like a stalled camera.
     for(bool counter:{false,true}){
