@@ -102,7 +102,7 @@ SyncFrame::XY SyncFrame::drive(AimmyPointerMotion& controller,SentMotion::Respon
   // applies the original shared budget, including all outstanding motion.
   if(near_chase_y>0.f){
     const float residual=SentMotion::residual(command[1],credit[1]);
-    const float chase=residual*std::min(dt*80.f,.65f)/response.scale[1]*y_scale;
+    const float chase=residual*std::min(dt*95.f,.65f)/response.scale[1]*y_scale;
     if(std::abs(chase)>std::abs(out[1]))out[1]=std::lerp(out[1],chase,near_chase_y);
   }
   // Ease repeated corrections on small targets, keeping the first move
@@ -341,13 +341,15 @@ std::optional<Detection> SyncTrack::update(const std::vector<Detection>& points,
     }
     if(close>0.f){
       if(error[a]*h.direction<0){
-        const float back=ramp((150.f-h.since_send)/70.f)*ramp((80.f-d)/30.f);
+        // Ease the stronger vertical chase across a wider reversal band.
+        const float release=a==1?100.f:80.f;
+        const float back=ramp((150.f-h.since_send)/70.f)*ramp((release-d)/30.f);
         row.turn_cut[a]=std::max(row.turn_cut[a],close*.95f*back*settle);
       }
       if(a==1){
         // Start gently; a sustained same-side offset earns the full rate.
         // Back off on approach or when the camera may be unresponsive.
-        const float support=std::lerp(1.f,ramp((lag-4.f)/20.f),.65f);
+        const float support=std::lerp(1.f,ramp((lag-4.f)/20.f),.35f);
         row.near_chase_y=close*ramp(d/20.f)*support*(1.f-row.closing[a])*ramp(1.f-2.f*h.stall);
       }
     }
