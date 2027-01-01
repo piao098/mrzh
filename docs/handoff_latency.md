@@ -1,6 +1,10 @@
 # 端到端延迟优化接手文档
 
-## 2027-01-01 近距快追 near1（当前）
+## 2027-01-02 稳锁回退后（当前）
+
+桌面「稳锁 MRZH」启动 `build_diag`。现场为 `near3-balanced`、`ring_chest82+curve394+arc24+down18`，自动标定中心 25 ms、展开 10 ms。已撤销单候选备用关联，回到严格续跟。19:58 的 `near1` 是历史对照。见 [复盘](复盘.md) 的启动时间、逻辑、实测分母、回放和测试限制。最新 02:50 是回退前的中间版，不能代替回退后验收。
+
+## 2027-01-01 近距快追 near1（历史）
 
 开启时异步播放 160 ms 水滴声，核对 `runs/mouse_diag.log` 的 `aim=on chime=started` 和 `submit_ms`。仅开关反馈，非目标状态。保留 near1 参数。中断对比见 `docs/testing.md`、`scripts/gaps.py`。
 
