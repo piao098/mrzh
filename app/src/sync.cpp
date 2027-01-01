@@ -6,6 +6,8 @@ namespace mrzh {
 namespace {
 float ms(SyncTrack::Time a,SyncTrack::Time b){return std::chrono::duration<float,std::milli>(a-b).count();}
 float gap(const Detection& d){return d.badges?float(d.badges->blue_x-d.badges->red_x):0.f;}
+// Normalize only the close-range control scale, never screen geometry.
+float near_gap(const Detection& d){return d.badges && d.badges->ring?gap(d)/.9f:gap(d);}
 float ramp(float x){return std::clamp(x,0.f,1.f);}
 
 // A point that just left the centre can be moving steadily even if the
@@ -92,7 +94,7 @@ SyncFrame::XY SyncFrame::drive(AimmyPointerMotion& controller,SentMotion::Respon
       // Replace, never add to, a weak request. Account for outstanding
       // motion even when the ordinary turn ramp has suppressed this axis.
       const float residual=SentMotion::residual(command[a],credit[a]);
-      const float catchup=residual*std::min(dt*16.f,.4f)/response.scale[a]*(a?y_scale:1.f);
+      const float catchup=residual*std::min(dt*(16.f+catchup_gain[a]),.4f)/response.scale[a]*(a?y_scale:1.f);
       if(std::abs(catchup)>std::abs(out[a]))out[a]=std::lerp(out[a],catchup,pursuit[a]);
     }
   }
@@ -107,7 +109,7 @@ SyncFrame::XY SyncFrame::drive(AimmyPointerMotion& controller,SentMotion::Respon
 float SyncTrack::timing_weight() const{
   if(!last_ || missing_)return 0.f;
   const float moving=ramp((std::hypot(velocity_[0],velocity_[1])-.2f)/.45f);
-  return moving*ramp((gap(*last_)-240.f)/200.f);
+  return moving*ramp((near_gap(*last_)-240.f)/200.f);
 }
 SyncTrack::Time SyncTrack::observation(Time ready,float shift_ms) const{
   const auto adjusted=ready-std::chrono::microseconds(std::llround(shift_ms*1000));
@@ -116,6 +118,8 @@ SyncTrack::Time SyncTrack::observation(Time ready,float shift_ms) const{
 }
 std::optional<Detection> SyncTrack::update(const std::vector<Detection>& points,XY center,
     int preferred,bool lock,float radius,Time ready,float delay,SyncFrame& row){
+  const bool remember=row.tracking_active && row.keys.hint[0]==0;
+  if(!remember)lag_ms_={};
   if(!row.fresh){row.state=SyncFrame::repeated;return {};}
   XY camera{};
   for(int a=0;a<2;++a)camera[a]=row.hand.visible[a]+row.automatic.visible[a];
@@ -142,6 +146,7 @@ std::optional<Detection> SyncTrack::update(const std::vector<Detection>& points,
     }
     if(!selected || second-best<6.f){
       row.state=selected?SyncFrame::ambiguous:SyncFrame::holding;
+      lag_ms_={};
       missing_=true;
       return {}; // No output for a guessed or stale point.
     }
@@ -152,9 +157,12 @@ std::optional<Detection> SyncTrack::update(const std::vector<Detection>& points,
   row.state=!last_?SyncFrame::acquired:missing_?SyncFrame::resumed:SyncFrame::continued;
   if(last_)row.observe_closing({last_->center_x()-center[0],last_->center_y()-center[1]},error,delay);
   // Badge separation is a proxy for apparent size, not metric depth.
-  row.near_factor=std::clamp((gap(*selected)-300.f)/140.f,0.f,1.f);
+  row.near_factor=ramp((near_gap(*selected)-300.f)/140.f);
   row.far_factor=selected->badges?ramp((320.f-gap(*selected))/100.f):0.f;
-  if(!last_ || missing_ || row.age_ms>48.f || !lock)count_=0;
+  if(!last_ || missing_ || row.age_ms>48.f || !lock){
+    count_=0;
+    lag_ms_={};
+  }
   // Compare the two halves of a short time window. An inconsistent axis
   // loses its lead immediately; no synthetic position enters the history.
   velocity_={};
@@ -266,10 +274,17 @@ std::optional<Detection> SyncTrack::update(const std::vector<Detection>& points,
       row.hold_delta[a]=adjusted-row.lead[a];
       row.lead[a]=adjusted;
     }
-    // A near target must stay on the same side, without closing, for
-    // roughly one response interval. No integral survives a zero crossing.
+    // Remember time spent behind, never unsent movement. lag is the
+    // smallest same-side error in the recent observation window.
     row.pursuit[a]=row.near_factor*ramp((span-24.f)/16.f)*ramp((lag-12.f)/24.f)*
                    (1.f-row.closing[a])*(a?1.f:.75f);
+    if(!remember || row.near_factor<=0 || span<40.f || lag<=20.f){
+      lag_ms_[a]=0;
+    }else{
+      const float dt=std::min(row.age_ms,16.f);
+      lag_ms_[a]=std::clamp(lag_ms_[a]+dt*(1.f-4.f*row.closing[a]),0.f,160.f);
+      row.catchup_gain[a]=16.f*(lag_ms_[a]/160.f);
+    }
     // Do not reverse an existing correction in anticipation of a crossing.
     const float requested=error[a]+row.lead[a];
     row.command[a]=(requested*error[a]<0 && std::abs(error[a])>2.f)?0.f:requested;

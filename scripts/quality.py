@@ -21,16 +21,19 @@ def load(folder, last=None, *, ages=False):
             if r['path']!='10' or [float(r[k]) for k in ('sensitivity','ema','smoothing','boost','floor','y_scale','cap','jitter','lock_radius','single_lock')] != [.68,1,1,4,2,1,200,0,112,1]:
                 raise ValueError('Expected standard sync settings')
             m = sends.get(int(r['frame']), {})
+            extra=[r['present_age_ms']] if ages or 'ring' in r else []
+            if 'ring' in r:
+                extra.append(r['ring'])
             rows.append([r['lock_state'],r['ready_ms'],m.get('send_ms',r['decision_ms']),r['dt_ms'],
                          int(r['blue_x'])-int(r['red_x']),r['error_x'],r['error_y'],r['hand_x'],r['hand_y'],
                          r['hand_pending_x'],r['hand_pending_y'],r['hint_x'],r['hint_y'],
-                         m.get('sent_x',0),m.get('sent_y',0),r['camera_x'],r['camera_y']] + ([r['present_age_ms']] if ages else []))
+                         m.get('sent_x',0),m.get('sent_y',0),r['camera_x'],r['camera_y']] + extra)
     if not rows:
         raise ValueError('No active tracking points')
     return np.array(rows,float)
 
 
-def replay(rows, exe, hand, estimate, scene, retime=False, mode=None, turn=False, timing=None):
+def replay(rows, exe, hand, estimate, scene, retime=False, mode=None, turn=False, timing=None, bench=False):
     data=rows[:,:15].copy()
     t=data[:,1]
     counts=data[:,7:9].copy()
@@ -53,8 +56,18 @@ def replay(rows, exe, hand, estimate, scene, retime=False, mode=None, turn=False
         mode='--timing'
         print(*timing,file=stream)
         data=np.c_[data,rows[:,17]]
+    if rows.shape[1]>=19:
+        data=np.c_[data,rows[:,18]]
     np.savetxt(stream,data,fmt='%.12g')
-    command=[str(exe)]+([mode] if mode else [])+(['--turn'] if turn else [])
+    command=[str(exe)]
+    if mode or rows.shape[1]>=19:
+        command.append(mode or '')
+    if turn:
+        command.append('--turn')
+    if rows.shape[1]>=19:
+        command.append('--badges')
+    if bench:
+        command.append('--bench')
     text=subprocess.check_output(command,input=stream.getvalue(),text=True)
     result=np.loadtxt(io.StringIO(text),ndmin=2)
     assert len(result)==len(rows)
@@ -91,7 +104,8 @@ def score(rows, result):
     world=rows[:,5:7]+np.cumsum(rows[:,15:17],axis=0)
     slow=(t-t[prior]>=64)&(np.linalg.norm(world-world[prior],axis=1)<=.2*(t-t[prior]))
     out={}
-    for name,mask in [('all',gap>0),('far',gap<240),('mid',(gap>=240)&(gap<440)),('near',gap>=440),('slow',slow)]:
+    distance=gap/np.where(rows[:,18]>0,.9,1.) if rows.shape[1]>=19 else gap
+    for name,mask in [('all',gap>0),('far',distance<240),('mid',(distance>=240)&(distance<440)),('near',distance>=440),('slow',slow)]:
         active=mask&(age>=150)
         duration=dt[active].sum()
         if duration<=0:
@@ -106,6 +120,14 @@ def score(rows, result):
                        reached200=int(sum(trials & (hit<=200))),opportunities=int(trials.sum()))
         if name=='slow':
             del out[name]['reached200'],out[name]['opportunities']
+        if name=='near':
+            # Count sustained same-side offsets only inside one observed segment.
+            for axis,z in zip('xy',error.T):
+                behind=active & seen & (abs(z)>30)
+                linked=(state==2) & behind & np.roll(behind,1) & (z*np.roll(z,1)>0)
+                linked[0]=False
+                durations=t[behind & ~np.roll(linked,-1)]-t[behind & ~linked]
+                out[name]['lag_seconds_'+axis]=round(durations[durations>=150].sum()/1000,3)
     return out
 
 
@@ -113,6 +135,8 @@ if __name__=='__main__':
     cli=argparse.ArgumentParser(description=__doc__)
     cli.add_argument('folder',type=Path)
     cli.add_argument('--last',type=int)
+    cli.add_argument('--ring',action='store_true',help='Treat untagged legacy recordings as rings')
+    cli.add_argument('--bench',action='store_true',help='Time native control in the current replay driver')
     cli.add_argument('--exe',default='build/tracking.exe')
     cli.add_argument('--previous',help='Same replay driver linked with 0683492')
     cli.add_argument('--prior',help='Same replay driver linked with c4b17a3')
@@ -126,7 +150,9 @@ if __name__=='__main__':
     scene=args.scene or args.auto
     if any(min(values)<=0 or not np.isfinite(values).all() for values in (args.hand,args.auto,scene)):
         cli.error('Expected positive finite camera settings')
-    rows=load(args.folder,args.last)
+    rows=load(args.folder,args.last,ages=True)
+    if args.ring and rows.shape[1]==18:
+        rows=np.c_[rows,np.ones(len(rows))]
     recorded=np.c_[rows[:,5:7],rows[:,13:15],np.ones(len(rows))]
     report=dict(folder=str(args.folder),last=args.last,points=len(rows),scene=scene,
                 logged=score(rows,recorded))
@@ -135,7 +161,10 @@ if __name__=='__main__':
         if not exe:
             continue
         hand,auto=(old_hand,old_auto) if prior else (args.hand,args.auto)
-        result=replay(rows,exe,hand,auto,scene,retime=prior!=args.prior_log)
+        current=name=='range'
+        result=replay(rows if current else rows[:,:18],exe,hand,auto,scene,retime=prior!=args.prior_log,
+                      timing=(.25,0,2) if current and (args.bench or rows.shape[1]>=19) else None,
+                      bench=current and args.bench)
         report[name]=dict(hand=hand,auto=auto,same_sends=int(np.all(result[:,2:4]==rows[:,13:15],axis=1).sum()),
                           **score(rows,result))
     print(json.dumps(report,indent=2))

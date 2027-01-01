@@ -127,6 +127,35 @@ int main(){
     assert(step(56,{point(-3,460)}) && z.pursuit[0]==0);
     assert(!step(64,{}));
     assert(step(72,{point(-30,460)}) && z.pursuit[0]==0);
+    // A sustained offset accelerates only the lagging axis. The larger
+    // request must still be blocked when motion is already in flight.
+    {
+      track.reset();
+      auto ring=point(40,396);
+      ring.badges->ring=true;
+      auto drive=[&](){
+        AimmyPointerMotion controller(AimmyPath::sync,.68f,true,1,4,2);
+        return z.drive(controller,{{.267821f,.360911f},32,30},.01f,1)[0];
+      };
+      for(int t=0;t<=50;t+=10)assert(step(t,{ring}));
+      const auto initial=drive();
+      assert(z.near_factor==1 && z.catchup_gain[0]>0);
+      for(int t=60;t<=300;t+=10)assert(step(t,{ring}));
+      assert(drive()>initial && z.catchup_gain[0]==16 && z.catchup_gain[1]==0);
+      SentMotion outstanding;
+      outstanding.record(now,{100,0});
+      assert(outstanding.limit(z.budget(now,{}),{100,0})[0]==0);
+      assert(step(310,{point(25,396)}) && z.pursuit[0]==0 && z.catchup_gain[0]<16);
+      assert(step(320,{point(-12,396)}) && z.catchup_gain[0]==0);
+      assert(z.near_factor<.7f); // same gap, legacy skull
+      for(int t=330;t<=420;t+=10)assert(step(t,{ring}));
+      assert(z.catchup_gain[0]>0);
+      assert(!step(430,{}));
+      assert(step(440,{ring}) && z.catchup_gain[0]==0);
+      track.reset();
+      for(int t=0;t<=300;t+=10)assert(step(t,{point(40,200)}));
+      assert(z.catchup_gain[0]==0);
+    }
     // Same outward drift, with and without a recent centre contact.
     // A pause in the short window should not erase the longer trend.
     for(float offset:{0.f,30.f}){

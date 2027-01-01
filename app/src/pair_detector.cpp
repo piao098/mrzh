@@ -140,9 +140,9 @@ std::vector<Detection> PairDetector::infer(const Frame& frame, int screen_height
   auto* data = reinterpret_cast<char*>(const_cast<std::uint8_t*>(frame.bgra.data()));
   Object buffer(PyMemoryView_FromMemory(data, static_cast<Py_ssize_t>(frame.bgra.size()), PyBUF_READ));
   if (!buffer) failure("capture buffer");
-  Object result(PyObject_CallFunction(state_->detect.get(), "Oiiiddii", buffer.get(),
+  Object result(PyObject_CallFunction(state_->detect.get(), "Oiiiddiii", buffer.get(),
                                       frame.width, frame.height, screen_height,
-                                      static_cast<double>(red), static_cast<double>(blue), focus.width, focus.height));
+                                      static_cast<double>(red), static_cast<double>(blue), focus.width, focus.height, 1));
   PyObject* points{};
   PairStats counts{};
   if (!result || !PyArg_ParseTuple(result.get(),"O!iiiidd",&PyList_Type,&points,&counts.red_candidates,
@@ -153,10 +153,12 @@ std::vector<Detection> PairDetector::infer(const Frame& frame, int screen_height
     int x{}, y{};
     float score{};
     BadgeCenters badges{};
-    if (!PyArg_ParseTuple(PyList_GetItem(points, i), "iifiiiiffii", &x, &y, &score,
+    int ring{};
+    if (!PyArg_ParseTuple(PyList_GetItem(points, i), "iifiiiiffiip", &x, &y, &score,
                           &badges.red_x, &badges.red_y, &badges.blue_x, &badges.blue_y,
-                          &badges.red_score,&badges.blue_score,&badges.red_diameter,&badges.blue_diameter))
+                          &badges.red_score,&badges.blue_score,&badges.red_diameter,&badges.blue_diameter,&ring))
       failure("pair coordinates");
+    badges.ring=ring!=0;
     if (x < 0 || x >= frame.width || y < 0 || y >= frame.height) continue;
     // The small square is a point marker, not a measured body box.
     detections.push_back({x-8.f,y-8.f,x+8.f,y+8.f,score,1,badges});

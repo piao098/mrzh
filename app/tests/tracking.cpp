@@ -25,10 +25,18 @@ int main(int argc,char** argv){
   std::ios::sync_with_stdio(false);std::cin.tie(nullptr);
   const std::string_view mode=argc>1?argv[1]:"";
   const bool timing=mode=="--timing";
+  bool bench=false,badges=false,reversal=false;
+  for(int i=2;i<argc;++i){
+    const std::string_view arg=argv[i];
+    if(timing && arg=="--bench")bench=true;
+    else if(arg=="--badges")badges=true;
+    else if(arg=="--turn")reversal=true;
+    else return 1;
+  }
+  std::vector<long long> samples;
   const bool forecast=mode=="--forecast";
-  const bool reversal=argc==3 && std::string_view(argv[2])=="--turn";
-  if((argc>2 && !reversal) || (!mode.empty() && !timing && !forecast && mode!="--imm" &&
-      mode!="--blend" && mode!="--assist"))return 1;
+  if(!mode.empty() && !timing && !forecast && mode!="--imm" &&
+     mode!="--blend" && mode!="--assist")return 1;
   std::array<ImmAxis,2> model;
   SentMotion::Response estimate,scene;
   for(auto* r:{&estimate,&scene})
@@ -49,8 +57,11 @@ int main(int argc,char** argv){
     const auto now=tick(ready);
     double age=-1;
     if(timing && !(std::cin>>age))return 1;
+    bool ring=false;
+    if(badges && !(std::cin>>ring))return 1;
     const auto actual=simulation.for_frame(age);
     const auto before=logged.sample(now,actual),after=trial.sample(now,actual);
+    const auto start=bench?std::chrono::steady_clock::now():SentMotion::Time{};
     if(state!=SyncFrame::continued){
       track.reset();controller.reset();counts.reset();
       for(int a=0;a<2;++a)anchor[a]=before.visible[a]-after.visible[a];
@@ -63,6 +74,7 @@ int main(int argc,char** argv){
     z.keys.hint.fill(hint[0]);
     if(!forecast)z.automatic=trial.sample(now,response);
     Detection point{error[0],error[1],error[0],error[1],1,1,BadgeCenters{0,0,gap,0}};
+    point.badges->ring=ring;
     const auto observed=track.observation(now,clock_weight?response.delay_ms-estimate.delay_ms:0.f);
     const bool selected=track.update({point},{},1,true,112,observed,estimate.delay_ms,z).has_value();
     if(!mode.empty() && !timing){
@@ -102,8 +114,16 @@ int main(int argc,char** argv){
       move=trial.limit(z.budget(now,estimate,response),counts.step(raw[0],raw[1],1,200));
     }else{controller.reset();counts.reset();}
     if(move!=SentMotion::Counts{})trial.record(tick(sent),move);
+    if(bench)samples.push_back(std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now()-start).count());
     if(old!=SentMotion::Counts{})logged.record(tick(sent),old);
     std::cout<<error[0]<<' '<<error[1]<<' '<<move[0]<<' '<<move[1]<<' '<<selected<<'\n';
+  }
+  if(!samples.empty()){
+    double total=0;
+    for(auto ns:samples)total+=ns;
+    std::sort(samples.begin(),samples.end());
+    std::cerr<<"control_ns mean="<<total/samples.size()<<" p95="<<samples[samples.size()*95/100]<<'\n';
   }
   return std::cin.eof()?0:1;
 }

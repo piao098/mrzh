@@ -1,6 +1,10 @@
 # 端到端延迟优化接手文档
 
-## 2027-01-01 同心环与胸口落点（当前）
+## 2027-01-01 近距追赶记忆（当前）
+
+桌面「稳锁 MRZH」入口仍为 `scripts/run_cpp.ps1` → `build_diag/mrzh_live.exe`，确认 `sync_policy=lag1 motion_keys=caps`。环标大小、间距均保留 90%。下次实战用 `scripts/quality.py <轨迹目录> --bench` 看近距 `lag_seconds_x/y`、`held100` 与 `reversals_s`；仅对无类型记录的旧环标场次补 `--ring`。对照 `docs/testing.md` 的同段模拟，注意反向次数。回退用 `a28f38b` 对应控制、桥接及回放版本，保留现场 INI。
+
+## 2027-01-01 同心环与胸口落点（历史）
 
 桌面「稳锁 MRZH」重启后应显示 `model=ring_chest82+curve394`，沿用 `sync_policy=far2 motion_keys=caps` 和现场标定。`scripts/chest.py` 从 `data/chest.csv` 重算曲线，附录像路径可输出 `runs/chest/replay.csv` 和验证图 `chest.jpg`。近处间距封顶、跳跃时重点看偏高或偏低，勿以配对数量代替贴合率。旧骷髅保留严格匹配和原 curve394，低分补救已关闭。回退时同时还原 `skull.py`、`skull_pair.py` 与测试及启动标识，保留现场 INI。
 

@@ -282,7 +282,7 @@ def detect_pairs(frame: np.ndarray, red_threshold: float = .79,
 
 
 def live_trace(buffer, width, height, screen_height, red_threshold, blue_threshold,
-               focus_size=None, focus_height=None):
+               focus_size=None, focus_height=None, include_ring=False):
     """Synchronous native bridge. Never retain the DXGI buffer past this call."""
     pixels = np.frombuffer(buffer, dtype=np.uint8).reshape(height, width, 4)
     stats = {}
@@ -290,8 +290,11 @@ def live_trace(buffer, width, height, screen_height, red_threshold, blue_thresho
                         focus_size=focus_size, focus_height=focus_height, stats=stats)
     points = [(pair.torso_x, y, min(pair.red.score, pair.blue_score),
              pair.red.x, pair.red.y, pair.blue_x, pair.blue_y,
-             pair.red.score, pair.blue_score, pair.red.diameter, pair.blue_diameter)
+             pair.red.score, pair.blue_score, pair.red.diameter, pair.blue_diameter,
+             pair.red.evidence == "ring")
             for pair in hits if (y := pair.torso_y) is not None]
+    if not include_ring:  # Older native panels unpack exactly eleven fields.
+        points = [p[:11] for p in points]
     return (points, stats['red_candidates'], stats['blue_searches'],
             stats['blue_matches'], stats['outside_focus'], stats['red_ms'], stats['blue_ms'])
 

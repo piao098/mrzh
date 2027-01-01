@@ -192,7 +192,7 @@ int main(int argc,char** argv){
     if(!overlay->available()){preview->set_overlay_available(false,overlay->unavailable_reason());active.overlay_enabled=false;}else overlay->set_enabled(active.overlay_enabled);
     hotkey.start_sampling();
   }
-  runtime_log("camera raw="+std::to_string(preview&&preview->raw_available())+" "+calibration.settings()+" sync_policy=far2 motion_keys=caps");
+  runtime_log("camera raw="+std::to_string(preview&&preview->raw_available())+" "+calibration.settings()+" sync_policy=lag1 motion_keys=caps");
   const auto calibration_error=[&](const std::exception& e){
     mouse_output.reset();runtime_log(e.what());calibration.stop(*pair,*preview,L"标定失败，请检查日志");
   };
@@ -339,6 +339,7 @@ int main(int argc,char** argv){
    const auto observed=sync.observation(row.ready,response.delay_ms-camera.automatic.delay_ms);
    const auto input_read=std::chrono::steady_clock::now();
    const mrzh::SentMotion::XY center{frame.width*.5f,frame.height*.5f};
+   row.sync.tracking_active=hotkey.enabled() && active_game && output_armed && !calibration.running();
    auto target=dual?sync.update(detections,center,active.preferred_class,active.single_target_lock,
          active.lock_radius,observed,camera.automatic.delay_ms,row.sync):
          target_lock.select(detections,center[0],center[1],active.preferred_class,active.single_target_lock,active.lock_radius);
