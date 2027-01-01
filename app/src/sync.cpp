@@ -100,7 +100,7 @@ SyncFrame::XY SyncFrame::drive(AimmyPointerMotion& controller,SentMotion::Respon
   // Ease repeated corrections on small targets, keeping the first move
   // after acquisition or a gap intact. Scale before fractional accumulation.
   if(state==continued && far_factor>0.f){
-    out[0]*=1.f-.15f*far_factor;
+    out[0]*=1.f-.25f*far_factor;
     out[1]*=1.f-.075f*far_factor;
   }
   return out;

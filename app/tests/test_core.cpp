@@ -111,7 +111,7 @@ int main(){
       for(int gap:{200,220,270}){
         const auto reduced=request(gap,SyncFrame::continued);
         const float weight=gap==270?.5f:1.f;
-        assert(std::abs(reduced[0]/full[0]-(1-.15f*weight))<1e-5f);
+        assert(std::abs(reduced[0]/full[0]-(1-.25f*weight))<1e-5f);
         assert(std::abs(reduced[1]/full[1]-(1-.075f*weight))<1e-5f);
       }
     }
