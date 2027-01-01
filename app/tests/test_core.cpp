@@ -105,6 +105,29 @@ int main(){
     assert(step(56,{point(-3,460)}) && z.pursuit[0]==0);
     assert(!step(64,{}));
     assert(step(72,{point(-30,460)}) && z.pursuit[0]==0);
+    // Same outward drift, with and without a recent centre contact.
+    // A pause in the short window should not erase the longer trend.
+    for(float offset:{0.f,30.f}){
+      track.reset();
+      for(int i=0;i<5;++i)
+        assert(step(i*10,{point(offset+12.f*std::array{0,1,2,2,3}[i],460)}));
+      assert(offset==0 ? z.hold_delta[0]>0 : z.hold_delta[0]==0);
+      assert(!step(50,{}));
+      assert(step(60,{point(offset+40,460)}) && z.hold_delta[0]==0 && z.lead[0]==0);
+    }
+    track.reset();
+    for(int i=0;i<=3;++i)assert(step(i*10,{point(i*5.f,460)}));
+    z={};z.hand.pending={-5,0};
+    assert(track.update({point(20,460)},{},1,true,112,now+milliseconds(40),32,z));
+    assert(z.hold_delta[0]==0 && z.command[0]>20);
+    track.reset();
+    for(int i=0;i<6;++i)assert(step(i*10,{point(std::array{20,3,18,5,10,15}[i],460)}));
+    z={};z.hand.pending={-5,0};
+    assert(track.update({point(20,460)},{},1,true,112,now+milliseconds(60),32,z));
+    assert(z.hold_delta[0]<0 && z.command[0]==20);
+    track.reset();
+    for(int i=0;i<4;++i)assert(step(i*10,{point(0,460)}));
+    assert(step(40,{point(35,460)}) && z.hold_delta[0]==0);
     MotionHints hints;
     using K=MotionKeys;
     assert(hints.sample(K::jump,now).hint==SentMotion::XY({0,1}));

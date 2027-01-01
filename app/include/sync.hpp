@@ -39,6 +39,7 @@ struct SyncFrame {
   XY confidence{},key_cut{},brake{};
   float age_ms{},near_factor{},far_factor{};
   XY restraint{},pursuit{};
+  XY hold_delta{};
   bool fresh{true};
   SentMotion::XY pending() const{return {automatic.pending[0]+hand.pending[0],automatic.pending[1]+hand.pending[1]};}
   static SentMotion::Response output_response(SentMotion::Response measured);

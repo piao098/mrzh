@@ -7,6 +7,33 @@ namespace {
 float ms(SyncTrack::Time a,SyncTrack::Time b){return std::chrono::duration<float,std::milli>(a-b).count();}
 float gap(const Detection& d){return d.badges?float(d.badges->blue_x-d.badges->red_x):0.f;}
 float ramp(float x){return std::clamp(x,0.f,1.f);}
+
+// A point that just left the centre can be moving steadily even if the
+// short velocity estimate flickers. Use the longer trend only as a floor
+// for an outward lead, never as a second command or an association hint.
+float retention_lead(const SyncFrame& row,int a,float error,float span,float trend,
+                     float straight,float step,float delay,float contact){
+  const float direction=std::copysign(1.f,error);
+  const float weight=(1.f-row.far_factor)*contact;
+  float lead=row.lead[a];
+  if(error!=0 && span>=24.f && row.velocity[a]*direction>=0 && step*direction>0){
+    // Exclude the newest step from the evidence for earlier movement:
+    // one displaced detection alone cannot authorize extrapolation.
+    const float support=ramp(((trend-step)*direction-4.f)/12.f)*ramp(step*direction/2.f);
+    const float strength=ramp((std::abs(trend)-24.f)/12.f)*support;
+    const float projected=std::clamp(trend/span*std::min(delay,32.f),-30.f,30.f)*
+        straight*(1.f-row.brake[a])*(1.f-row.key_cut[a])*strength;
+    if(projected*direction>std::abs(lead))
+      lead=std::lerp(lead,projected,weight*(1.f-row.closing[a]));
+  }
+  // A consistent crossing can be genuine motion. Only retract the lead
+  // on a winding path with opposite camera motion still in flight.
+  const float incoming=row.pending()[a]*direction;
+  if(lead*error>0 && incoming<0)
+    lead*=1.f-weight*ramp(-incoming/4.f)*ramp((48.f-std::abs(error))/24.f)*
+          ramp((.65f-straight)/.30f);
+  return lead;
+}
 }
 MotionKeys MotionHints::sample(unsigned held,SentMotion::Time now){
   held&=MotionKeys::jump|MotionKeys::dash; // ignore retired bits in old traces
@@ -199,6 +226,16 @@ std::optional<Detection> SyncTrack::update(const std::vector<Detection>& points,
     }
   }
   row.velocity=velocity_;
+  // Reuse only real points in this uninterrupted history. Full weight for
+  // 48 ms after contact, then fade out by 96 ms, regardless of frame rate.
+  float contact=0.f;
+  for(int i=count_-1;i>=0 && ms(ready,samples_[i].t)<=96.f;--i){
+    const auto& e=samples_[i].error;
+    if(e[0]*e[0]+e[1]*e[1]<=20.f*20.f){
+      contact=ramp((96.f-ms(ready,samples_[i].t))/48.f);
+      break;
+    }
+  }
   for(int a=0;a<2;++a){
     // Short-window velocity still drives association. Only extrapolate
     // through the centre if the longer path really moved in that direction.
@@ -218,6 +255,12 @@ std::optional<Detection> SyncTrack::update(const std::vector<Detection>& points,
     const float quiet=1.f-ramp((d-6.f)/20.f);
     row.restraint[a]=std::max(row.far_factor,quiet)*(1.f-sustained)*ramp((56.f-d)/36.f);
     row.lead[a]*=1.f-row.restraint[a];
+    if(contact>0 && selected->badges && row.far_factor<1.f){
+      const float step=world[a]-samples_[count_-1].world[a];
+      const float adjusted=retention_lead(row,a,error[a],span,trend,straight,step,delay,contact);
+      row.hold_delta[a]=adjusted-row.lead[a];
+      row.lead[a]=adjusted;
+    }
     // A near target must stay on the same side, without closing, for
     // roughly one response interval. No integral survives a zero crossing.
     row.pursuit[a]=row.near_factor*ramp((span-24.f)/16.f)*ramp((lag-12.f)/24.f)*

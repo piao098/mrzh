@@ -33,7 +33,7 @@ Trace::Trace(const std::filesystem::path& root){
            "class_id,score,x,y,error_x,error_y,red_x,red_y,red_score,red_d,blue_x,blue_y,blue_score,blue_d,"
            "aim,armed,control_x,control_y,reason,threshold1,threshold2,path,sensitivity,ema,smoothing,boost,"
            "floor,y_scale,cap,jitter,lock_radius,single_lock,preferred_class,unseen_x,unseen_y,residual_x,residual_y,focus_height,lock_state,lock_ms,hand_x,hand_y,auto_x,auto_y,hand_pending_x,hand_pending_y,auto_pending_x,auto_pending_y,camera_x,camera_y,velocity_x,velocity_y,lead_x,lead_y,command_x,command_y,desktop_seq,fresh,held,pressed,hint_x,hint_y,confidence_x,confidence_y,key_cut_x,key_cut_y,near_factor,crop_repeat,brake_x,brake_y,probe,closing_x,closing_y,"
-           "far_factor,restraint_x,restraint_y,pursuit_x,pursuit_y,pointer_only_skipped,consumer_wait_ms,auto_delay_ms\n"<<std::fixed<<std::setprecision(4);
+           "far_factor,restraint_x,restraint_y,pursuit_x,pursuit_y,pointer_only_skipped,consumer_wait_ms,auto_delay_ms,hold_delta_x,hold_delta_y\n"<<std::fixed<<std::setprecision(4);
   moves_<<"frame,sequence,local_time,requested_ms,send_ms,completed_ms,elapsed_ms,requested_x,requested_y,"
           "sent_x,sent_y,status,send_count,error\n"<<std::fixed<<std::setprecision(4);
   pending_.reserve(capacity);
@@ -114,7 +114,8 @@ void Trace::write(const FrameTrace& f){
   frames_<<','<<f.desktop_sequence<<','<<z.fresh<<','<<z.keys.held<<','<<z.keys.pressed;
   pair(z.keys.hint);pair(z.confidence);pair(z.key_cut);frames_<<','<<z.near_factor<<','<<f.crop_repeat;pair(z.brake);frames_<<','<<f.probe;pair(z.closing);
   frames_<<','<<z.far_factor;pair(z.restraint);pair(z.pursuit);
-  frames_<<','<<f.pointer_only_skipped<<','<<f.consumer_wait_ms<<','<<f.auto_delay_ms<<'\n';
+  frames_<<','<<f.pointer_only_skipped<<','<<f.consumer_wait_ms<<','<<f.auto_delay_ms;
+  pair(z.hold_delta);frames_<<'\n';
 }
 
 void Trace::write(const MouseOutputEvent& e){
