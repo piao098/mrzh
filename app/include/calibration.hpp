@@ -65,8 +65,8 @@ class Calibration {
     if(automatic&&!panel.output_armed()){panel.calibration_status(L"程序标定需要开启前台输入授权",false);return;}
     pair.calibration_start(folder);start={};active=true;program=automatic;confirmed=false;remaining=0;samples=0;ages.clear();
     const auto duration=std::to_wstring(calibration_seconds)+L" 秒";
-    panel.calibration_status(program?L"站定对准静物，回游戏按开关键\n镜头自动小幅移动 "+duration+L"，再按停止"
-                                    :L"请切回游戏，朝静物左右、上下\n交替来回移动鼠标，共 "+duration,true);
+    panel.calibration_status(program?L"站定，准星右上方留清晰建筑\n回游戏按开关键，自动移动 "+duration
+                                    :L"准星右上方留清晰建筑，回游戏\n左右、上下交替移动鼠标 "+duration,true);
   }
   bool process(PairDetector& pair,PreviewWindow& panel,const Frame& frame,Time ready,Time read,
                const SyncFrame& row,const std::function<void()>& persist){
@@ -81,7 +81,7 @@ class Calibration {
       const int left=calibration_seconds-int(elapsed/1000);
       if(left!=remaining){
         remaining=left;
-        const std::wstring tip=program?L"自动标定中，请保持静止":L"朝静物左右、上下移动鼠标";
+        const std::wstring tip=program?L"请站定，再按开关键停止":L"右上方保持建筑，左右上下移动";
         panel.calibration_status(tip+L"\n剩余 "+std::to_wstring(left)+L" 秒",true);
       }
       return false;

@@ -7,6 +7,15 @@ import cv2 as cv
 import numpy as np
 
 
+def scene_region(width, height):
+    """Right of the reticle, above the avatar; coordinates in the capture."""
+    unit = min(width, height)
+    side = round(.40 * unit)
+    x = width // 2 + round(.05 * unit)
+    y = height // 2 - round(.30 * unit)
+    return x, y, side
+
+
 def fit(rows):
     # Sample columns: image ms, input snapshot ms, hand XY, sent XY, screen XY, quality.
     data = np.asarray(rows, dtype=float)
@@ -103,12 +112,15 @@ def fit(rows):
 
 
 class Session:
+    sample_size = 256
+
     def __init__(self, folder):
         self.folder = Path(folder)
         self.rows = []
         self.previous = None
+        self.region = None
         self.screen = np.zeros(2)
-        self.window = cv.createHanningWindow((320, 320), cv.CV_32F)
+        self.window = cv.createHanningWindow((self.sample_size, self.sample_size), cv.CV_32F)
         # One worker preserves the order of adjacent frames. The native BGRA
         # buffer is borrowed for sample() only; never enqueue a view of it.
         self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix='camera')
@@ -116,12 +128,12 @@ class Session:
         self.backpressure = 0
 
     def _collect(self):
-        job, row, width, height = self.pending.popleft()
+        job, row, side = self.pending.popleft()
         quality = 0.
         if job is not None:
             shift, quality = job.result()
             if np.isfinite(shift).all() and np.isfinite(quality) and max(map(abs, shift)) < 42:
-                self.screen -= np.array(shift)*[width/320, height/320]
+                self.screen -= np.array(shift) * (side / self.sample_size)
             else:
                 quality = 0.
         row[6:9] = [*self.screen, quality]
@@ -133,7 +145,13 @@ class Session:
 
     def sample(self, pixels, width, height, ready, read, hx, hy, ax, ay, motion=0, sent=0, presented=-1):
         frame = np.frombuffer(pixels, np.uint8).reshape(height, width, 4)
-        small = cv.resize(frame, (320, 320), interpolation=cv.INTER_AREA)
+        region = scene_region(width, height)
+        if region != self.region:
+            self.previous = None
+            self.region = region
+        x, y, side = region
+        small = cv.resize(frame[y:y+side, x:x+side], (self.sample_size, self.sample_size),
+                          interpolation=cv.INTER_AREA)
         gray = cv.cvtColor(small, cv.COLOR_BGRA2GRAY).astype(np.float32)
         while self.pending and (self.pending[0][0] is None or self.pending[0][0].done()):
             self._collect()
@@ -143,8 +161,9 @@ class Session:
             self._collect()
         job = None if self.previous is None else self.worker.submit(
             cv.phaseCorrelate, self.previous, gray.copy(), self.window)
-        row = [ready, read, hx, hy, ax, ay, 0., 0., 0., motion, sent, presented]
-        self.pending.append((job, row, width, height))
+        row = [ready, read, hx, hy, ax, ay, 0., 0., 0., motion, sent, presented,
+               x, y, side, self.sample_size]
+        self.pending.append((job, row, side))
         self.previous = gray
 
     def finish(self):
@@ -156,6 +175,6 @@ class Session:
         path = self.folder / f'calibration-{int(self.rows[0][0])}.csv'
         with path.open('w', newline='') as file:
             writer = csv.writer(file)
-            writer.writerow('ready_ms,read_ms,hand_x,hand_y,auto_x,auto_y,scene_x,scene_y,quality,motion,sent_ms,present_ms'.split(','))
+            writer.writerow('ready_ms,read_ms,hand_x,hand_y,auto_x,auto_y,scene_x,scene_y,quality,motion,sent_ms,present_ms,roi_x,roi_y,roi_side,sample_side'.split(','))
             writer.writerows(self.rows)
         return tuple(map(float, fit(self.rows).ravel()))
