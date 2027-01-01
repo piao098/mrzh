@@ -15,12 +15,15 @@ struct PairFocus { int width{}, height{}; };
 struct PairStats {
   int red_candidates{}, blue_searches{}, blue_matches{}, outside_focus{};
   double red_ms{}, blue_ms{};
+  int arc_side{}, arc_rays{};
+  double arc_ms{};
 };
 // One interpreter per process, constructed and called on the capture thread.
 class PairDetector {
  public:
   PairDetector();
   ~PairDetector();
+  void reset_history();
   void calibration_start(const std::string& folder);
   void calibration_sample(const Frame&,double ready,double read,const SyncFrame&);
   std::array<float,8> calibration_finish();

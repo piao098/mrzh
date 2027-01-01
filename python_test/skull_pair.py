@@ -303,6 +303,119 @@ def live_points(*args, **kwargs):
     return [point[:7] for point in live_trace(*args, **kwargs)[0]]
 
 
+# A complete ring fixes the row and scale. On the other side, sample the
+# centre, transparent band, two rim radii and background along 24 rays.
+_angles = np.arange(24) * (np.pi/12)
+_radii = np.array([.12, .46, .81, .90, 1.12])[:, None] / 2
+_ray_x, _ray_y = _radii*np.cos(_angles), _radii*np.sin(_angles)
+_spans = np.linspace(3., 3.32, 9)
+
+
+def _contrast(patch, blue):
+    b, g, r = cv2.split(patch)[:3]
+    return cv2.subtract(b, cv2.max(g, r)) if blue else cv2.subtract(r, cv2.max(g, b))
+
+
+def _partial_ring(frame, x, y, diameter, blue):
+    centres = x + (1 if blue else -1) * diameter * _spans
+    u = np.rint(centres[:, None, None] + diameter*_ray_x - .5).astype(np.int32)
+    v = np.rint(y + diameter*_ray_y - .5).astype(np.int32)
+    x0, x1, y0, y1 = u.min(), u.max()+1, v.min(), v.max()+1
+    if x0 < 0 or y0 < 0 or x1 > frame.shape[1] or y1 > frame.shape[0]:
+        return None
+    contrast = _contrast(frame[y0:y1, x0:x1], blue)
+    dot, gap, inner, outer, bg = (contrast[v-y0, u-x0] >= 64).transpose(1, 0, 2)
+    edge = inner & outer & ~bg
+    arc = edge & ~gap
+    arcs, edges, dots = arc.sum(1), edge.sum(1), dot.sum(1)
+    quarters = (arc.reshape(-1, 4, 6).sum(2) >= 2).sum(1)
+    # A covered centre needs independent inner AND outer boundaries in
+    # three quadrants. A filled gap instead needs a nearly intact outline.
+    clear = (quarters >= 3) & (arcs >= 12) & (edges >= 13)
+    filled = ((edges >= 20) & (dots >= 20) & (arcs >= 7)
+              & (edge.reshape(-1, 4, 6).sum(2) >= 3).all(1))
+    valid = clear | filled
+    if not valid.any():
+        return None
+    rank = arcs + .3*dots + .5*edges - 14*np.abs(_spans-3.16)
+    n = np.where(valid, rank, -np.inf).argmax()
+    return round(float(centres[n])), int(arcs[n]), round(float(rank[n])/43.2, 4)
+
+
+def recover_ring(frame, anchor, screen_height, red_threshold, blue_threshold, focus, focus_height):
+    """Only a previous strict pair can seed a local, same-frame recheck."""
+    height, width = frame.shape[:2]
+    left, top = max(0, (width-focus)//2), max(0, (height-focus_height)//2)
+    diameter = (anchor[5]-anchor[3])/3.16
+    reach = 100*screen_height/1440
+    margin = round(reach + .65*diameter + 5)
+    result = None
+    for blue in (True, False):
+        px, py = anchor[5:7] if blue else anchor[3:5]
+        x0, y0 = max(0, px-margin), max(0, py-margin)
+        patch = frame[y0:py+margin, x0:px+margin]
+        for u, v, d, score in _rings(_contrast(patch, blue), .85*diameter, 1.15*diameter,
+                                     max(.79, blue_threshold if blue else red_threshold)):
+            x, y = x0+u, y0+v
+            if (x-px)**2+(y-py)**2 > reach**2:
+                continue
+            other = _partial_ring(frame, x, y, d, not blue)
+            if other is None:
+                continue
+            ox, rays, quality = other
+            rx, bx = (ox, round(x)) if blue else (round(x), ox)
+            cx, cy = round((rx+bx)/2), round(y+chest_drop(bx-rx, screen_height))
+            if not (left <= cx < min(width, left+focus) and top <= cy < min(height, top+focus_height)):
+                continue
+            rs, bs = (quality, score) if blue else (score, quality)
+            size = round(d*1.12)
+            point = (cx, cy, min(rs, bs), rx, round(y), bx, round(y), rs, bs, size, size, True)
+            if result is not None:
+                # Both directions can confirm the same pair at full resolution.
+                previous = result[0]
+                if max(abs(point[i]-previous[i]) for i in range(3, 7)) > max(3, .1*d):
+                    return None
+                if previous[2] >= point[2]:
+                    continue
+            result = point, 2 if blue else 1, rays
+    return result
+
+
+class RingTrace:
+    """Per-stream state; retain only numeric coordinates, never capture buffers."""
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.anchor = None
+
+    def __call__(self, buffer, width, height, screen_height, red, blue, focus, focus_height,
+                 now_ms=None):
+        if now_ms is None:
+            now_ms = time.perf_counter()*1000
+        settings = width, height, screen_height, red, blue, focus, focus_height
+        strict = live_trace(buffer, *settings, True)
+        points = strict[0]
+        side = rays = 0
+        elapsed = 0.
+        if points:
+            self.anchor = points[0] if len(points) == 1 and points[0][-1] else None
+            self.settings, self.stamp = settings, now_ms
+        elif self.anchor is not None:
+            if (settings != self.settings or not 0 <= now_ms-self.stamp < 300
+                    or red > .79001 or blue > .64001):
+                self.reset()
+            elif not strict[4]:  # An unrelated off-centre pair cannot renew the anchor.
+                start = time.perf_counter()
+                frame = np.frombuffer(buffer, np.uint8).reshape(height, width, 4)
+                hit = recover_ring(frame, self.anchor, screen_height, red, blue, focus, focus_height)
+                if hit:
+                    point, side, rays = hit
+                    points.append(point)
+                elapsed = (time.perf_counter()-start)*1000
+        return (*strict, side, rays, elapsed)
+
+
 def _annotate(frame: np.ndarray, pairs: list[BadgePair]) -> np.ndarray:
     out = frame.copy()
     for index, pair in enumerate(pairs, 1):

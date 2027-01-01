@@ -10,7 +10,7 @@ import numpy as np
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root))
 from python_test.skull import _opencv_peaks, _pattern, _templates
-from python_test.skull_pair import chest_drop, detect_pairs, live_points, torso_drop
+from python_test.skull_pair import RingTrace, chest_drop, detect_pairs, live_points, torso_drop
 
 
 def verify_pixels(executable):
@@ -123,9 +123,34 @@ def verify_rings(proc):
         assert len(pairs) == 1 and pairs[0].red.evidence == "ring", pairs
         assert result[:3] == (1, pairs[0].torso_x, pairs[0].torso_y), result
         assert abs(result[1]-320) <= 1 and abs(result[2]-y-drop) <= 2, result
+        if gap == 180:
+            clean = image.copy()
+            draw(clean, x, y, radius, (86, 72, 255))
+            covered = clean.copy()
+            cv2.circle(covered, (x, y), 10, (60, 60, 60), -1)
+            args = (640, 640, 1440, .79, .64, 640, 640)
+            trace = RingTrace()
+            assert not trace(covered, *args, 0)[0]
+            assert trace(clean, *args, 1)[0]
+            recovered = trace(covered, *args, 295)
+            assert recovered[7] == 2 and recovered[8] >= 12, recovered
+            assert not trace(covered, *args, 301)[0], "recovery extended the anchor"
+            assert replay(proc, clean)[0] == 1
+            assert replay(proc, covered)[:3] == (1, *recovered[0][0][:2])
+            for half in (slice(None, 320), slice(320, None)):
+                single = covered.copy()
+                single[:, half] = 60
+                assert not replay(proc, single)[0], "missing ring"
+            overlap = np.full_like(covered, 60)
+            for offset in (-45, 45):
+                overlap[y+offset-34:y+offset+34] = covered[y-34:y+34]
+            trace(clean, *args, 400)
+            assert not trace(overlap, *args, 410)[0], "ambiguous pair"
+            trace.reset()
+            assert not trace(covered, *args, 420)[0]
         cv2.circle(image, (x, y), radius, (86, 72, 255), -1)
         assert replay(proc, image)[0] == 0, "solid disc match"
-    print("ring replay passed: shield, row rejection, scale, BGR/BGRA, solid disc")
+    print("ring replay passed: shield, row, scale, solid disc, occlusion, missing, ambiguity, expiry")
 
 
 def verify_margin(proc):
@@ -176,6 +201,7 @@ def video(proc, path, output, context=False):
     cap = cv2.VideoCapture(path)
     assert cap.isOpened() and int(cap.get(4)) == 1440 and int(cap.get(3)) == 2560
     rows = []
+    trace = RingTrace()
     try:
         focus = max(1,1000-2*304) if context else 640
         capture_width = capture_height = 1000 if context else 640
@@ -189,7 +215,7 @@ def video(proc, path, output, context=False):
                 image = cv2.cvtColor(frame[crop_y:crop_y+capture_height,
                                            crop_x:crop_x+capture_width],cv2.COLOR_BGR2BGRA)
                 result = replay(proc,image)
-                expected = live_points(image,capture_width,capture_height,1440,.79,.64,focus)
+                expected = trace(image,capture_width,capture_height,1440,.79,.64,focus,focus)[0]
                 assert result[0] == len(expected), (n,result,expected)
                 if result[1] >= 0:
                     assert result[1:3] in [(p[0],p[1]) for p in expected]

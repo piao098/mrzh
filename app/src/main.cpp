@@ -155,7 +155,7 @@ int main(int argc,char** argv){
       active.confidence,active.iou,config.get_bool("model","use_cuda",true)&&!force_cpu);
   }
   const std::string provider=paired?"skull_pair":person->provider();
-  const std::string detector_name=paired?"ring_chest82+curve394":model.string();
+  const std::string detector_name=paired?"ring_chest82+curve394+arc24":model.string();
   mrzh::AimmyPointerMotion controller(movement_path(active.movement_path),active.aimmy_sensitivity,active.ema_enabled,active.ema_smoothing,active.exponential_edge_boost,active.exponential_min_speed);std::mt19937 jitter_rng(std::random_device{}());
   mrzh::KalmanTracker tracker(active.process_noise,active.measurement_noise);mrzh::TargetLock target_lock;
   mrzh::SyncTrack sync;
@@ -202,6 +202,12 @@ int main(int argc,char** argv){
   if(preview)preview->set_hotkey_status(hotkey.enabled(),mrzh::Hotkey::name(hotkey.key()),false);
   mouse_output.configure(1.0F,active.max_speed);
   const std::string input_mode=preview?"key_state_no_hooks":"disabled_headless";
+  bool recovered_pair=false;
+  const auto reset_pair=[&]{
+   if(pair)pair->reset_history();
+   if(recovered_pair)detections.clear();
+   recovered_pair=false;
+  };
   const auto refresh_input=[&]{
    if(!preview)return;
    const auto events=hotkey.refresh(!calibration.running());
@@ -218,6 +224,7 @@ int main(int argc,char** argv){
     if(calibration.running())calibration.stop(*pair,*preview,L"已停止标定");
    }
    if(events.stop||events.presses){
+    reset_pair();
     mouse_output.reset();tracker.reset();target_lock.reset();sync.reset();controller.reset();
     preview->set_hotkey_status(hotkey.enabled(),mrzh::Hotkey::name(hotkey.key()),false);
     if(events.presses){
@@ -246,6 +253,7 @@ int main(int argc,char** argv){
    if(preview&&preview->consume_bind_request()){
     if(calibration.running())calibration.stop(*pair,*preview,L"重新绑定，标定取消");
     hotkey.begin_capture();
+    reset_pair();
     tracker.reset();target_lock.reset();sync.reset();controller.reset();mouse_output.reset();
    }
    refresh_input();
@@ -261,10 +269,11 @@ int main(int argc,char** argv){
     tracker.configure(active.process_noise,active.measurement_noise);
     mouse_output.configure(1.0F,active.max_speed);
     if(overlay)overlay->set_enabled(active.overlay_enabled);
-    if(preview->consume_reset_request()){tracker.reset();target_lock.reset();sync.reset();controller.reset();mouse_output.reset();}
+    if(preview->consume_reset_request()){reset_pair();tracker.reset();target_lock.reset();sync.reset();controller.reset();mouse_output.reset();}
     if(preview->consume_save_request())persist();
    }
    if(active.movement_path!=previous_path){
+    reset_pair();
     mouse_output.reset();target_lock.reset();sync.reset();tracker.reset();
     mouse_diagnostic_log("movement_path="+movement_path_name(active.movement_path));
    }
@@ -273,7 +282,7 @@ int main(int argc,char** argv){
      try{
       if(!calibration.running() && (hotkey.enabled()||hotkey.capturing())){
         preview->calibration_status(L"请先关闭辅瞄并结束按键绑定",false);
-      }else calibration.button(*pair,*preview,trace.directory().string(),*request);
+      }else {reset_pair();calibration.button(*pair,*preview,trace.directory().string(),*request);}
       if(calibration.running())runtime_log(*request?"program probe awaiting confirmation":"calibration started hand");
      }catch(const std::exception& e){calibration_error(e);}
     }
@@ -304,7 +313,7 @@ int main(int argc,char** argv){
    if(frame.presented_at!=std::chrono::steady_clock::time_point{})
      frame.present_age_ms=std::chrono::duration<double,std::milli>(row.ready-frame.presented_at).count();
    if(capture_result==mrzh::CaptureResult::timeout){++timeouts;continue;}
-   if(capture_result==mrzh::CaptureResult::recoverable_error){if(calibration.running())calibration.stop(*pair,*preview,L"采集异常，标定已停止");frame.bgra.clear();mouse_output.reset();tracker.reset();target_lock.reset();sync.reset();controller.reset();if(preview)preview->set_output_status(L"画面采集中断，鼠标输出已暂停，正在自动恢复",true);runtime_log(error);if(!latest_capture){Sleep(250);std::string recovery_error;if(capture.recover(recovery_error)){if(overlay)overlay->reposition(capture.capture_left(),capture.capture_top(),capture.capture_width(),capture.capture_height());runtime_log("DXGI capture recovered; aim state preserved; "+capture.description());}else runtime_log("DXGI recovery retry failed: "+recovery_error);}continue;}
+   if(capture_result==mrzh::CaptureResult::recoverable_error){reset_pair();if(calibration.running())calibration.stop(*pair,*preview,L"采集异常，标定已停止");frame.bgra.clear();mouse_output.reset();tracker.reset();target_lock.reset();sync.reset();controller.reset();if(preview)preview->set_output_status(L"画面采集中断，鼠标输出已暂停，正在自动恢复",true);runtime_log(error);if(!latest_capture){Sleep(250);std::string recovery_error;if(capture.recover(recovery_error)){if(overlay)overlay->reposition(capture.capture_left(),capture.capture_top(),capture.capture_width(),capture.capture_height());runtime_log("DXGI capture recovered; aim state preserved; "+capture.description());}else runtime_log("DXGI recovery retry failed: "+recovery_error);}continue;}
    if(capture_result==mrzh::CaptureResult::fatal_error)throw std::runtime_error(error);
    if(!dump_frame_path.empty()&&!frame_dumped){save_bmp(frame,dump_frame_path);frame_dumped=true;std::cout<<"captured_frame="<<std::filesystem::absolute(dump_frame_path).string()<<'\n';}
    const auto now=std::chrono::steady_clock::now();const float dt=std::chrono::duration<float>(now-previous).count();previous=now;double inference_ms=0;
@@ -316,8 +325,11 @@ int main(int argc,char** argv){
    // An unrelated window can present while all pixels in the game crop stay fixed.
    row.crop_repeat=dual && desktop_update && frame.same_crop(incoming);
    row.sync.fresh=!dual || (desktop_update && !row.crop_repeat);
-   if(row.sync.fresh)detections=paired?pair->infer(frame,capture.desktop_height(),active.confidence,active.iou,inference_ms,pair_focus,&row.stats)
-                         :person->infer(frame,inference_ms);
+   if(row.sync.fresh){
+    detections=paired?pair->infer(frame,capture.desktop_height(),active.confidence,active.iou,inference_ms,pair_focus,&row.stats)
+                     :person->infer(frame,inference_ms);
+    recovered_pair=row.stats.arc_side!=0;
+   }
    // Apply taps and emergency stops observed during inference before output.
    refresh_input();
    const bool output_armed=preview&&preview->output_armed();
@@ -331,7 +343,7 @@ int main(int argc,char** argv){
       HWND next=mrzh::matches_game(fg,game_exe,game_class)?fg:nullptr;
       if(next!=active_game){
         if(active_game && calibration.running())calibration.stop(*pair,*preview,L"已离开游戏，标定取消");
-        hints={};active_game=next;sync.reset();target_lock.reset();tracker.reset();controller.reset();mouse_output.reset();
+        reset_pair();hints={};active_game=next;sync.reset();target_lock.reset();tracker.reset();controller.reset();mouse_output.reset();
       }
     }
     preview->read_mouse((dual||calibration.running())?active_game:nullptr);
@@ -405,6 +417,7 @@ int main(int argc,char** argv){
    if(calibration.running() && active_game && desktop_update){
     try{
       if(calibration.process(*pair,*preview,frame,row.ready,input_read,row.sync,persist)){
+        reset_pair();
         mouse_output.reset();sync.reset();controller.reset();tracker.reset();
         runtime_log("calibration ended "+calibration.settings()+" samples="+std::to_string(calibration.sample_count()));
       }

@@ -100,11 +100,17 @@ PairDetector::PairDetector() : state_(std::make_unique<State>()) {
   }
   Object module(PyImport_ImportModule("python_test.skull_pair"));
   if (!module) failure("python_test.skull_pair");
-  state_->detect.reset(PyObject_GetAttrString(module.get(), "live_trace"));
-  if (!state_->detect || !PyCallable_Check(state_->detect.get())) failure("live_trace");
+  Object factory(PyObject_GetAttrString(module.get(), "RingTrace"));
+  if (!factory) failure("RingTrace");
+  state_->detect.reset(PyObject_CallNoArgs(factory.get()));
+  if (!state_->detect || !PyCallable_Check(state_->detect.get())) failure("RingTrace()");
 }
 
 PairDetector::~PairDetector() = default;
+void PairDetector::reset_history() {
+  Object result(PyObject_CallMethod(state_->detect.get(), "reset", nullptr));
+  if (!result) failure("RingTrace.reset");
+}
 void PairDetector::calibration_start(const std::string& folder){
   Object module(PyImport_ImportModule("python_test.camera"));
   if(!module)failure("camera module");
@@ -140,13 +146,14 @@ std::vector<Detection> PairDetector::infer(const Frame& frame, int screen_height
   auto* data = reinterpret_cast<char*>(const_cast<std::uint8_t*>(frame.bgra.data()));
   Object buffer(PyMemoryView_FromMemory(data, static_cast<Py_ssize_t>(frame.bgra.size()), PyBUF_READ));
   if (!buffer) failure("capture buffer");
-  Object result(PyObject_CallFunction(state_->detect.get(), "Oiiiddiii", buffer.get(),
+  Object result(PyObject_CallFunction(state_->detect.get(), "Oiiiddii", buffer.get(),
                                       frame.width, frame.height, screen_height,
-                                      static_cast<double>(red), static_cast<double>(blue), focus.width, focus.height, 1));
+                                      static_cast<double>(red), static_cast<double>(blue), focus.width, focus.height));
   PyObject* points{};
   PairStats counts{};
-  if (!result || !PyArg_ParseTuple(result.get(),"O!iiiidd",&PyList_Type,&points,&counts.red_candidates,
-        &counts.blue_searches,&counts.blue_matches,&counts.outside_focus,&counts.red_ms,&counts.blue_ms)) failure("live_trace");
+  if (!result || !PyArg_ParseTuple(result.get(),"O!iiiiddiid",&PyList_Type,&points,&counts.red_candidates,
+        &counts.blue_searches,&counts.blue_matches,&counts.outside_focus,&counts.red_ms,&counts.blue_ms,
+        &counts.arc_side,&counts.arc_rays,&counts.arc_ms)) failure("RingTrace");
   if(stats)*stats=counts;
   std::vector<Detection> detections;
   for (Py_ssize_t i = 0; i < PyList_Size(points); ++i) {
