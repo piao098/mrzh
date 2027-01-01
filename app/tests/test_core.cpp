@@ -477,13 +477,19 @@ int main(){
     for(int i=0;i<1000;++i)assert(!key.refresh().presses&&!key.enabled());
     keys[VK_XBUTTON1]=true;
     key.sample();
-    assert(key.refresh().presses==1&&key.enabled());
-    for(int i=0;i<1000;++i)assert(!key.refresh().presses&&key.enabled());
+    const auto activated=key.refresh();
+    assert(activated.presses==1&&activated.activated&&key.enabled());
+    for(int i=0;i<1000;++i){
+      const auto held=key.refresh();
+      assert(!held.presses&&!held.activated&&key.enabled());
+    }
     keys[VK_XBUTTON1]=false;
     assert(!key.refresh().presses&&key.enabled());
     auto tap=[&]{keys[key.key()]=true;key.sample();keys[key.key()]=false;key.sample();};
-    tap();assert(key.refresh().presses==1&&!key.enabled());
-    tap();tap();assert(key.refresh().presses==2&&!key.enabled());
+    tap();const auto off=key.refresh();
+    assert(off.presses==1&&!off.activated&&!key.enabled());
+    tap();tap();const auto twice=key.refresh();
+    assert(twice.presses==2&&!twice.activated&&!key.enabled());
     tap(); // discard pending activity when rebinding
     key.begin_capture();
     assert(!key.poll_capture()&&key.capturing());
@@ -505,7 +511,7 @@ int main(){
     keys[VK_XBUTTON2]=true;key.sample();
     keys[VK_F12]=true;key.sample();keys[VK_F12]=false;
     const auto stopped=key.refresh();
-    assert(stopped.stop&&!stopped.presses&&!key.enabled());
+    assert(stopped.stop&&!stopped.presses&&!stopped.activated&&!key.enabled());
     assert(!key.refresh().stop&&!key.enabled());
     keys[VK_XBUTTON2]=false;key.sample();tap();assert(key.refresh().presses==1&&key.enabled());
     std::cout<<"Input passed: pre-held, 1000 left-only, 1000 held, tap, double tap, rebind, Esc, F12 latch\n";
@@ -555,7 +561,8 @@ int main(){
     static bool confirm=false;
     mrzh::Hotkey probe_key(VK_F8,[](int vk){return vk==VK_F8 && confirm;});
     (void)probe_key.refresh(false);confirm=true;
-    assert(probe_key.refresh(false).presses==1 && !probe_key.enabled());
+    const auto confirmation=probe_key.refresh(false);
+    assert(confirmation.presses==1 && !confirmation.activated && !probe_key.enabled());
     assert(!probe_key.refresh().presses && !probe_key.enabled());
     mrzh::Hotkey keyboard(VK_F8,[](int vk){return vk==VK_F8&&samples.fetch_add(1)==1;});
     keyboard.start_sampling();

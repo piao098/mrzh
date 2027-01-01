@@ -10,6 +10,7 @@
 #include <sstream>
 #include <string>
 #include <windows.h>
+#include <mmsystem.h>
 #include "config.hpp"
 #include "core.hpp"
 #include "dxgi_capture.hpp"
@@ -219,7 +220,17 @@ int main(int argc,char** argv){
    if(events.stop||events.presses){
     mouse_output.reset();tracker.reset();target_lock.reset();sync.reset();controller.reset();
     preview->set_hotkey_status(hotkey.enabled(),mrzh::Hotkey::name(hotkey.key()),false);
-    if(events.presses)mouse_diagnostic_log("toggle presses="+std::to_string(events.presses)+" aim="+(hotkey.enabled()?"on":"off"));
+    if(events.presses){
+      std::string message="toggle presses="+std::to_string(events.presses)+" aim="+(hotkey.enabled()?"on":"off");
+      if(events.activated){
+        const auto start=std::chrono::steady_clock::now();
+        const bool started=PlaySoundW(MAKEINTRESOURCEW(101),GetModuleHandleW(nullptr),
+                                      SND_RESOURCE|SND_ASYNC|SND_NODEFAULT)!=FALSE;
+        const double elapsed=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+        message+=std::string(" chime=")+(started?"started":"failed")+" submit_ms="+std::to_string(elapsed);
+      }
+      mouse_diagnostic_log(message);
+    }
    }
   };
   std::cout<<"provider="<<provider<<" model="<<detector_name<<" output_enabled="<<(preview?"true":"false")<<" aim_enabled=false\n"<<"capture="<<capture.description()<<'\n'<<"overlay="<<(overlay?(overlay->available()?"available_capture_excluded":"unavailable"):"disabled_headless")<<" input="<<input_mode<<'\n';

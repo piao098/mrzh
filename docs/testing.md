@@ -1,5 +1,21 @@
 # Testing
 
+## 2027-01-01 开启提示与短中断
+
+`scripts/test_all.ps1` 通过，模拟按键覆盖开关、长按、双击抵消、标定和急停。120 帧无输入桌面管线画面到决策均值 3.062 ms、P95 3.707 ms，不含实际播放。`scripts/run_cpp.ps1 --frames 12 --headless` 通过，控制和输入关闭。核对 build 版 WAV 资源字节一致；未人工试听。日志在本地 `runs/chime/`。
+
+`python scripts/gaps.py [--ring] <含 frames.csv 的目录...>`：有效授权、已开启、非标定的新帧，采集间隔超过 50 ms 切段；双次检测之间连续空缺 50 至不足 300 ms 计一次，分母为上一个新帧有检测的时长。相似两端要求误差点相距 ≤80 px，标距变化 ≤10%，不能证明同一目标。均为 512×360、0.79/0.64。场景不同，不等同于召回率。
+
+|场次|可见秒数|短中断次数 / 每10秒|相似两端次数 / 每10秒|已检出但未锁|
+|---|---:|---:|---:|---:|
+|骷髅 02:18、14:16、15:15|316.06|519 / 16.42|230 / 7.28|2283 / 27761|
+|环标 17:34、18:25、19:58|443.32|677 / 15.27|289 / 6.52|3594 / 44150|
+|其中 19:58|118.60|153 / 12.90|73 / 6.16|902 / 11363|
+
+环标相似两端 3316 个缺失帧：无红候选 2228、未配对 965、范围外 123。另对 15:53 录像顺序解码两遍，核对检测结果。17,319 帧中按相似两端、连续缺失 3–17 帧筛得 63 段 420 帧，分别 261 / 64 / 95。放宽到 0.65/0.50 仅 3 帧重新检出。无红候选时，单独查蓝环（上次蓝环 100 px 内、直径 ±15%、分数 ≥0.64），227 帧有候选，未核实身份。`runs/chime/examples/index.html` 保留 #2581、2552、5911、7587、2628 等对照；帧号从 0 开始。并非 19:58 实况。
+
+19:58 的 10,461 个有效点用于 24 组参数回放。近距稳定段只有 6.16 秒。32 ms 假设下，纵向追赶/进场收力/反向收力由 80/90/0.95 改为 95/90/0.80，近距 20 px 内占比 25.99% → 31.77%，但三场重复反向 13 → 40。95/60/0.95 为 29.64%，三场重复反向持平，200 ms 进圈 77 → 76。保留 near1，回放不能代替实际命中率。
+
 ## 2027-01-01 近距环标 near1
 
 沿用下节两次进程和统计定义，分别回放后汇总，30,095 点。近距为环标间距 ≥396 px，稳定指同段满 150 ms，共 54.80 s（48.06 + 6.74）。进圈机会取起始偏差 >40 px、可看满 200 ms 的近距段。两段均参与选型，非盲测，固定历史候选和手动输入；无射击和命中真值。
@@ -487,7 +503,7 @@ The localized panel is compiled as UTF-8. Normal-exit persistence writes only wh
 - DPI-aware DXGI diagnosis: selected `NVIDIA GeForce RTX 4060 Laptop GPU` / `\\.\DISPLAY1`, reported the physical desktop as `2560x1440`, and captured the expected centered region `960,400 640x640`. Before the DPI fix the same path reported `2048x1152` and an offset region `704,256 640x640` under 125% Windows scaling.
 - Exported `runs/dxgi_fixed.bmp`: decoded as `640x640`, mean pixel value `178.62`, standard deviation `44.43`; this confirms a non-black, varying image reached inference.
 - Exported-frame inference: CUDA completed in 3.73 ms with zero detections on the current desktop image. A representative in-game target frame is still required to validate model suitability.
-- Current runtime contains no activation, release, or emergency-stop sound call.
+- This earlier build had no sound calls; the 2027-01-01 build adds activation feedback.
 - Guarded mouse-output build: passed. The native test verifies scale, fractional accumulation, per-frame limiting, foreground gating, and send-failure accounting without sending real input.
 - Automated runs keep the panel absent and real output unarmed. Interactive panel output defaults to armed; actual game response and `F12` emergency behavior require a short supervised manual test. Every real send is guarded by exact game-window foreground matching.
 - Escape-close policy was removed: an Escape press never closes the application and remains available to cancel hotkey binding.

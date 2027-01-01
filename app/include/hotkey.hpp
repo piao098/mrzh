@@ -11,7 +11,7 @@ class Hotkey {
   using KeyReader=bool (*)(int);
   static bool down(int virtual_key);
   explicit Hotkey(int virtual_key,KeyReader read=down):virtual_key_(virtual_key),read_(read){}
-  struct Events {unsigned presses{};bool stop{};};
+  struct Events {unsigned presses{};bool stop{},activated{};};
   void start_sampling();
   void sample();
   [[nodiscard]] Events refresh(bool toggle=true);

@@ -2,6 +2,8 @@
 
 ## 2027-01-01 近距快追 near1（当前）
 
+开启时异步播放 160 ms 水滴声，核对 `runs/mouse_diag.log` 的 `aim=on chime=started` 和 `submit_ms`。仅开关反馈，非目标状态。保留 near1 参数。中断对比见 `docs/testing.md`、`scripts/gaps.py`。下次优先离线验证无红候选时从上次蓝环附近反查红环，对照误配、重获和额外耗时；避免仅凭单环输出。局部补检尚未接入。
+
 桌面「稳锁 MRZH」→ MRZH.exe → scripts/run_cpp.ps1 → build_diag/mrzh_live.exe，启动日志 `sync_policy=near1 motion_keys=caps`。现场配置、标定沿用。下次用 `scripts/quality.py <轨迹目录> --bench`，对照 `near_chase_y`、`turn_cut_x/y`、`stall_y` 和 moves.csv；优先核对近距 20/40 px 时间、200 ms 进圈、换向后的往返和受控恢复。第二段进圈及延迟较大时的往返仍有风险。实战命中需同步射击、命中记录。回退可在独立工作树用 `50eaad8` 对应 sync.hpp、sync.cpp、trace.cpp、main.cpp 和 test_core.cpp 并全量重编，保留现场 INI。
 
 ## 2027-01-01 无响应保护 guard1（历史）

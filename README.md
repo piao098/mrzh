@@ -11,7 +11,7 @@ The runtime locates the largest visible window owned by `lifeafter.exe` and send
 The current configuration uses `axis_exponential` (分轴减速) with sensitivity `0.80`, EMA enabled, and jitter `0`. Edge acceleration is independent for X and Y, without a near-target speed floor. Select `指数（原版）` to compare the previous shared radial multiplier and speed floor. See [docs/architecture.md](docs/architecture.md) for implementation boundaries and [docs/usage_zh.md](docs/usage_zh.md) for parameter descriptions.
 
 Double-click `MRZH.exe` to open the native preview and control panel directly.
-Aim starts inactive. Tap the bound key once to enable and again to disable (mouse side button 1 in the current config, `F8` if unconfigured), or use the Chinese `绑定按键` button to assign a keyboard or mouse button. No activation/deactivation sound is played. Parameters and the binding are restored from the previous normal close; `立即保存` is also available.
+Aim starts inactive. Tap the bound key once to enable and again to disable (mouse side button 1 in the current config, `F8` if unconfigured), or use the Chinese `绑定按键` button to assign a keyboard or mouse button. A short chime confirms activation only, independent of detection or foreground status. Parameters and the binding are restored from the previous normal close; `立即保存` is also available.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/bootstrap.ps1
