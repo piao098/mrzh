@@ -93,6 +93,28 @@ int main(){
     }
     assert(stopped[1]<2 && stopped[1]<stopped[0]);
     std::cout<<"relative stop, far/near lead="<<stopped[0]<<'/'<<stopped[1]<<" px\n";
+    // Isolate distance from centre error and controller history.
+    {
+      auto request=[&](int gap,SyncFrame::State state){
+        track.reset();
+        assert(step(0,{point(30,gap)}));
+        z.state=state;
+        z.command={30,-30};
+        AimmyPointerMotion controller(AimmyPath::sync,.68f,true,1,4,2);
+        return z.drive(controller,{},.010f,1);
+      };
+      const auto full=request(460,SyncFrame::continued);
+      assert(full[0]>0 && full[1]<0);
+      assert(request(320,SyncFrame::continued)==full);
+      assert(request(200,SyncFrame::acquired)==full);
+      assert(request(200,SyncFrame::resumed)==full);
+      for(int gap:{200,220,270}){
+        const auto reduced=request(gap,SyncFrame::continued);
+        const float weight=gap==270?.5f:1.f;
+        assert(std::abs(reduced[0]/full[0]-(1-.15f*weight))<1e-5f);
+        assert(std::abs(reduced[1]/full[1]-(1-.075f*weight))<1e-5f);
+      }
+    }
     // A brief straight run into the centre is not sustained motion.
     track.reset();
     for(int i=0;i<=3;++i)assert(step(8*i,{point(-12.f+4*i)}));
