@@ -77,6 +77,37 @@ int main(){
       const auto slow=SyncFrame::output_response({{.8f,.9f},75,30});
       assert(slow.scale[0]==.8f && slow.delay_ms==75 && slow.spread_ms==30);
     }
+    // A fast response cannot spend the initial budget twice. Calibrated
+    // approach still respects the 80% cap, even on a short frame.
+    {
+      const SentMotion::Response fast{{1.686329f,1.146398f},22,30};
+      SentMotion sent;
+      SyncFrame frame;frame.command={100,100};frame.state=SyncFrame::acquired;
+      const auto first=sent.limit(frame.budget(now,fast),{200,200});
+      assert(first==SentMotion::Counts({20,30}));
+      sent.record(now,first);
+      assert(sent.limit(frame.budget(now+milliseconds(8),fast),first)==SentMotion::Counts{});
+      assert(sent.limit(frame.budget(now+milliseconds(38),fast),first)==SentMotion::Counts{});
+      frame.command={-20,-20};
+      assert(sent.limit(frame.budget(now+milliseconds(38),fast),{-4,-4})==SentMotion::Counts{});
+      assert(sent.limit(frame.budget(now+milliseconds(60),fast),{-4,-4})==SentMotion::Counts({-4,-4}));
+      frame.approach={1,1};
+      AimmyPointerMotion c(AimmyPath::sync,.68f,true,1,4,2);
+      auto out=frame.drive(c,fast,.004f,1);
+      assert(std::abs(out[0]*fast.scale[0]+10.4f)<.001f);
+      assert(std::abs(out[1]*fast.scale[1]+16.f)<.001f);
+      // Three counts cross the 5 px threshold on X only.
+      SyncTrack trial;
+      SentMotion turns;
+      for(int i=0;i<3;++i){
+        const auto t=now+milliseconds(10*i);
+        if(i)turns.record(t,i==1?SentMotion::Counts{3,3}:SentMotion::Counts{-3,-3});
+        const float d=i==1?-10.f:10.f;
+        frame={};frame.automatic=turns.sample(t,fast);
+        assert(trial.update({Detection{d,d,d,d,1,1}},{},1,true,112,t,22,frame));
+      }
+      assert(frame.turn_cut[0]>0 && frame.turn_cut[1]==0);
+    }
     // The same unkeyed relative stop should retract more lead at close range.
     float stopped[2]{};
     for(int close_target=0;close_target<2;++close_target){

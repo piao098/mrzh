@@ -83,13 +83,16 @@ SyncFrame::XY SyncFrame::drive(AimmyPointerMotion& controller,SentMotion::Respon
     const float already=std::clamp(std::copysign(1.f,command[a])*credit[a],0.f,distance);
     const float follow=std::min(distance-already,travel);
     const float rate=std::lerp(response.scale[a],cost[a],std::max(closing[a],restraint[a]));
-    feed[a]=std::copysign(std::min(follow/rate,2.f*interval),command[a]);
+    // Limit both counts/ms and px/ms. The velocity feed is already in counts.
+    feed[a]=std::copysign(std::min(follow/rate,2.f*interval/std::max(1.f,response.scale[a])),command[a]);
     correction[a]-=std::copysign(already+follow,command[a]);
     remaining[a]-=std::copysign(already,command[a]);
   }
   auto out=controller.output(correction[0],correction[1],dt,0,0,remaining,y_scale);
   for(int a=0;a<2;++a){
-    out[a]+=feed[a];
+    // Only the legacy base curve is in uncalibrated counts. Pursuit,
+    // vertical chase and approach below already divide by the axis scale.
+    out[a]=out[a]*std::min(1.f,1.2f/response.scale[a])+feed[a];
     if(pursuit[a]>0){
       // Replace, never add to, a weak request. Account for outstanding
       // motion even when the ordinary turn ramp has suppressed this axis.
@@ -116,7 +119,11 @@ SyncFrame::XY SyncFrame::drive(AimmyPointerMotion& controller,SentMotion::Respon
       const bool tight=policy==NearPolicy::tight;
       const float rate=a?(tight?143.f:125.f):(tight?92.f:65.f)+.5f*catchup_gain[0];
       const float delta=SentMotion::residual(command[a],credit[a]);
-      const float request=delta*std::min(dt*rate,tight?.85f:.8f)/response.scale[a]*(a?y_scale:1.f);
+      // The balanced curve was fit at 32 ms. Reach its existing ceiling
+      // sooner at 22 ms, only on axes that do not require the cost floor.
+      const float pace=!tight && cost[a]==response.scale[a] ?
+          1.f+ramp((32.f-response.delay_ms)/10.f) : 1.f;
+      const float request=delta*std::min(dt*rate*pace,tight?.85f:.8f)/response.scale[a]*(a?y_scale:1.f);
       // Replace the old request, including its velocity feed, before limiting.
       out[a]=std::lerp(out[a],request,approach[a]);
     }
@@ -317,7 +324,8 @@ std::optional<Detection> SyncTrack::update(const std::vector<Detection>& points,
     if(remember && count_){
       h.since_send+=row.age_ms;
       h.since_turn+=row.age_ms;
-      if(std::abs(sent)>=5){
+      // A significant send is five counts OR five projected pixels.
+      if(std::abs(sent)*std::max(1.f,row.automatic.scale[a])>=5.f){
         if(h.direction*sent<0 && h.since_send<=80.f)h.since_turn=row.age_ms;
         h.direction=sent>0?1:-1;
         h.since_send=row.age_ms;

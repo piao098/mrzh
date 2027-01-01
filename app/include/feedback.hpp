@@ -31,9 +31,15 @@ class SentMotion {
     XY approach{};
     float approach_share{},relax_closing{};
   };
-  struct Sample { XY visible{},pending{}; std::array<long long,2> counts{}; Time last_send{}; };
+  struct Sample {
+    XY visible{},pending{};
+    std::array<long long,2> counts{};
+    Time last_send{};
+    XY scale{x_effect_per_input,y_effect_per_input};
+  };
   Sample sample(Time ready,Response response) const {
     Sample s{{},unseen(ready,{},response),total_};
+    s.scale=response.scale;
     for(int a=0;a<2;++a)s.visible[a]=float(total_[a])*response.scale[a]-s.pending[a];
     return s;
   }
