@@ -156,6 +156,35 @@ int main(){
       for(int t=0;t<=300;t+=10)assert(step(t,{point(40,200)}));
       assert(z.catchup_gain[0]==0);
     }
+    // A frozen view must shed extra gain without cancelling position feedback.
+    // A real manual countermove must not look like a stalled camera.
+    for(bool counter:{false,true}){
+      track.reset();
+      for(int i=0;i<=40;++i){
+        z={};z.automatic.visible[0]=i*5.f;
+        if(counter)z.hand.visible[0]=-i*5.f;
+        assert(track.update({point(60,460)},{},1,true,112,now+milliseconds(10*i),32,z));
+        if(i>=10 && !counter)assert(z.stall[0]>.5f && z.catchup_gain[0]==0 && z.command[0]>0);
+      }
+      if(counter)assert(z.stall[0]==0 && z.catchup_gain[0]>0);
+      for(int i=1;i<=20;++i){
+        z={};z.automatic.visible[0]=200.f;
+        if(counter)z.hand.visible[0]=-200.f;
+        assert(track.update({point(60,460)},{},1,true,112,now+milliseconds(400+10*i),32,z));
+      }
+      assert(z.stall[0]==0 && z.catchup_gain[0]>0);
+    }
+    track.reset();
+    auto turn=[&](int t,float x,int sent){
+      z={};z.automatic.counts[0]=sent;
+      assert(track.update({point(x)},{},1,true,112,now+milliseconds(t),32,z));
+      return z.turn_cut[0];
+    };
+    assert(turn(0,10,0)==0 && turn(10,-10,8)==0);
+    assert(turn(20,10,0)>0 && z.turn_cut[1]==0);
+    assert(turn(30,10,8)==0);
+    assert(!step(40,{}));
+    assert(turn(50,-10,8)==0);
     // Same outward drift, with and without a recent centre contact.
     // A pause in the short window should not erase the longer trend.
     for(float offset:{0.f,30.f}){

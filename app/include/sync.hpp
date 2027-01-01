@@ -39,7 +39,7 @@ struct SyncFrame {
   XY confidence{},key_cut{},brake{};
   float age_ms{},near_factor{},far_factor{};
   XY restraint{},pursuit{};
-  XY hold_delta{},catchup_gain{};
+  XY hold_delta{},catchup_gain{},stall{},turn_cut{};
   bool fresh{true},tracking_active{true};
   SentMotion::XY pending() const{return {automatic.pending[0]+hand.pending[0],automatic.pending[1]+hand.pending[1]};}
   static SentMotion::Response output_response(SentMotion::Response measured);
@@ -70,7 +70,14 @@ class SyncTrack {
   Time observation(Time ready,float shift_ms) const;
   void reset(){*this=SyncTrack{};}
  private:
-  struct Point {Time t; XY world,error;};
+  struct Point {Time t; XY world,error,automatic;};
+  // Timers refer to observed output, not a request that may have been limited.
+  struct AxisHistory {
+    int direction{};
+    float since_send{1000},since_turn{1000},stall{};
+  };
+  std::array<AxisHistory,2> history_{};
+  std::array<long long,2> previous_counts_{};
   std::array<Point,16> samples_{};
   int count_{};
   std::optional<Detection> last_;

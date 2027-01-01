@@ -104,6 +104,7 @@ SyncFrame::XY SyncFrame::drive(AimmyPointerMotion& controller,SentMotion::Respon
     out[0]*=1.f-.25f*far_factor;
     out[1]*=1.f-.075f*far_factor;
   }
+  for(int a=0;a<2;++a)out[a]*=1.f-turn_cut[a];
   return out;
 }
 float SyncTrack::timing_weight() const{
@@ -119,7 +120,7 @@ SyncTrack::Time SyncTrack::observation(Time ready,float shift_ms) const{
 std::optional<Detection> SyncTrack::update(const std::vector<Detection>& points,XY center,
     int preferred,bool lock,float radius,Time ready,float delay,SyncFrame& row){
   const bool remember=row.tracking_active && row.keys.hint[0]==0;
-  if(!remember)lag_ms_={};
+  if(!remember){lag_ms_={};history_={};}
   if(!row.fresh){row.state=SyncFrame::repeated;return {};}
   XY camera{};
   for(int a=0;a<2;++a)camera[a]=row.hand.visible[a]+row.automatic.visible[a];
@@ -161,6 +162,7 @@ std::optional<Detection> SyncTrack::update(const std::vector<Detection>& points,
   row.far_factor=selected->badges?ramp((320.f-gap(*selected))/100.f):0.f;
   if(!last_ || missing_ || row.age_ms>48.f || !lock){
     count_=0;
+    history_={};
     lag_ms_={};
   }
   // Compare the two halves of a short time window. An inconsistent axis
@@ -253,13 +255,33 @@ std::optional<Detection> SyncTrack::update(const std::vector<Detection>& points,
     // Short-window velocity still drives association. Only extrapolate
     // through the centre if the longer path really moved in that direction.
     const float d=std::abs(error[a]);
+    auto& h=history_[a];
+    const auto sent=row.automatic.counts[a]-previous_counts_[a];
+    previous_counts_[a]=row.automatic.counts[a];
+    // Only attenuate a second quick reversal. The first turn and a large
+    // displacement retain full authority. Counts are sampled on the next frame.
+    if(remember && count_){
+      h.since_send+=row.age_ms;
+      h.since_turn+=row.age_ms;
+      if(std::abs(sent)>=5){
+        if(h.direction*sent<0 && h.since_send<=80.f)h.since_turn=row.age_ms;
+        h.direction=sent>0?1:-1;
+        h.since_send=row.age_ms;
+      }
+      if(h.since_send<=80.f && error[a]*h.direction<0)
+        row.turn_cut[a]=.7f*ramp((260.f-h.since_turn)/60.f)*ramp((80.f-d)/30.f);
+    }
     float path=0,span=0,trend=0,lag=d;
+    float low=error[a],high=low;
+    int oldest=count_;
     for(int i=count_-1;i>=0;--i){
       const auto& p=samples_[i];
       path+=std::abs((i==count_-1?world[a]:samples_[i+1].world[a])-p.world[a]);
       if(span<40.f)lag=std::min(lag,std::copysign(1.f,error[a])*p.error[a]);
       span=ms(ready,p.t);
       trend=world[a]-p.world[a];
+      low=std::min(low,p.error[a]);high=std::max(high,p.error[a]);
+      oldest=i;
       if(span>=64.f)break;
     }
     const float straight=ramp(std::abs(trend)/std::max(1.f,path));
@@ -274,15 +296,32 @@ std::optional<Detection> SyncTrack::update(const std::vector<Detection>& points,
       row.hold_delta[a]=adjusted-row.lead[a];
       row.lead[a]=adjusted;
     }
+    // A stalled view and a target matching our movement are observationally
+    // ambiguous. Withdraw only extra pursuit, never queue or cancel motion.
+    if(!remember || oldest==count_ || span<48.f || lag<=20.f || row.near_factor<=0.f){
+      h.stall=0;
+    }else{
+      // Require both program movement and net camera travel in the requested
+      // direction; manual counter-motion alone is not evidence of a stall.
+      const auto& past=samples_[oldest];
+      const float net=trend-(error[a]-past.error[a]);
+      const float automatic=row.automatic.visible[a]-past.automatic[a];
+      const float along=std::copysign(1.f,error[a]);
+      const float expected=std::min(automatic*along,net*along);
+      const float evidence=ramp((expected-10.f)/10.f)*
+          ramp((.4f*expected-(high-low))/std::max(3.f,.25f*expected));
+      h.stall=std::max(evidence,h.stall-row.age_ms/80.f);
+    }
+    row.stall[a]=h.stall;
     // Remember time spent behind, never unsent movement. lag is the
     // smallest same-side error in the recent observation window.
     row.pursuit[a]=row.near_factor*ramp((span-24.f)/16.f)*ramp((lag-12.f)/24.f)*
                    (1.f-row.closing[a])*(a?1.f:.75f);
-    if(!remember || row.near_factor<=0 || span<40.f || lag<=20.f){
+    if(!remember || row.near_factor<=0 || span<40.f || lag<=20.f || h.stall>=.5f){
       lag_ms_[a]=0;
     }else{
       const float dt=std::min(row.age_ms,16.f);
-      lag_ms_[a]=std::clamp(lag_ms_[a]+dt*(1.f-4.f*row.closing[a]),0.f,160.f);
+      lag_ms_[a]=std::clamp(lag_ms_[a]+dt*(1.f-4.f*row.closing[a]-3.f*h.stall),0.f,160.f);
       row.catchup_gain[a]=16.f*(lag_ms_[a]/160.f);
     }
     // Do not reverse an existing correction in anticipation of a crossing.
@@ -292,7 +331,7 @@ std::optional<Detection> SyncTrack::update(const std::vector<Detection>& points,
   if(count_==int(samples_.size())){
     std::move(samples_.begin()+1,samples_.end(),samples_.begin());--count_;
   }
-  samples_[count_++]={ready,world,error};
+  samples_[count_++]={ready,world,error,row.automatic.visible};
   last_=selected;last_camera_=camera;last_time_=ready;missing_=false;
   return selected;
 }
