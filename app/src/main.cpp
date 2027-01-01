@@ -81,18 +81,18 @@ int main(int argc,char** argv){
   if(test_latest_capture){
    mrzh::LatestCapture latest(capture,config.get_int("capture","timeout_ms",100));
    mrzh::Frame sample;std::uint64_t cursor=0,skipped=0;const int count=std::max(1,frame_limit>0?frame_limit:120);
-   std::vector<double> ages;ages.reserve(count);
+   std::vector<double> ages;ages.reserve(count);std::uint64_t pointer_only=0;
    for(int i=0;i<count;++i){std::string error;const auto event=latest.next(sample,cursor,error);
     if(event!=mrzh::CaptureSignal::frame)throw std::runtime_error("latest capture check: "+error);
     if(sample.width!=capture.capture_width()||sample.height!=capture.capture_height()||sample.bgra.size()!=static_cast<size_t>(sample.width)*sample.height*4)throw std::runtime_error("latest capture returned an invalid frame");
-    skipped+=sample.capture_skipped;
+    skipped+=sample.capture_skipped;pointer_only+=sample.pointer_only_skipped;
     if(sample.present_age_ms>=0)ages.push_back(sample.present_age_ms);
     if(i+1<count)Sleep(30); // force the consumer behind capture to exercise latest-only replacement
    }
    std::sort(ages.begin(),ages.end());
    const auto percentile=[&](double q){const double p=(ages.size()-1)*q;const auto lo=static_cast<size_t>(p),hi=static_cast<size_t>(std::ceil(p));return ages[lo]+(ages[hi]-ages[lo])*(p-lo);};
    double age_sum=0;for(const double age:ages)age_sum+=age;
-   std::cout<<"latest_capture_frames="<<count<<" skipped="<<skipped<<" final_sequence="<<cursor<<" size="<<sample.width<<'x'<<sample.height
+   std::cout<<"latest_capture_frames="<<count<<" skipped="<<skipped<<" pointer_only="<<pointer_only<<" final_sequence="<<cursor<<" size="<<sample.width<<'x'<<sample.height
             <<" present_age_n="<<ages.size()<<" mean_ms="<<(ages.empty()?0:age_sum/ages.size())
             <<" p95_ms="<<(ages.empty()?0:percentile(.95))<<'\n';return 0;
   }
@@ -114,7 +114,8 @@ int main(int argc,char** argv){
    if(paired)pair_test=std::make_unique<mrzh::PairDetector>();
    else person_test=std::make_unique<mrzh::OrtDetector>(model.wstring(),config.get_int("model","input_size",320),first,second,config.get_bool("model","use_cuda",true)&&!force_cpu);
    mrzh::Frame sample;std::uint64_t cursor=0,skipped=0;const int count=std::max(1,frame_limit>0?frame_limit:120);
-   std::vector<double> ages,inference;ages.reserve(count);inference.reserve(count);
+   std::vector<double> ages,inference,consumer_wait;ages.reserve(count);inference.reserve(count);
+   consumer_wait.reserve(count);std::uint64_t pointer_only=0;
    for(int i=0;i<count;++i){std::string error;const auto event=latest.next(sample,cursor,error);
     if(event!=mrzh::CaptureSignal::frame)throw std::runtime_error("latest pipeline check: "+error);
     const auto ready=std::chrono::steady_clock::now();double infer_ms=0;
@@ -122,14 +123,21 @@ int main(int argc,char** argv){
     else person_test->infer(sample,infer_ms);
     const auto decision=std::chrono::steady_clock::now();
     if(sample.present_age_ms>=0)ages.push_back(sample.present_age_ms+std::chrono::duration<double,std::milli>(decision-ready).count());
-    inference.push_back(infer_ms);skipped+=sample.capture_skipped;
+    inference.push_back(infer_ms);consumer_wait.push_back(sample.consumer_wait_ms);
+    skipped+=sample.capture_skipped;pointer_only+=sample.pointer_only_skipped;
    }
    std::sort(ages.begin(),ages.end());std::sort(inference.begin(),inference.end());
+   std::sort(consumer_wait.begin(),consumer_wait.end());
    const auto p95=[](const std::vector<double>& values){if(values.empty())return 0.0;const double p=(values.size()-1)*.95;const auto lo=static_cast<size_t>(p),hi=static_cast<size_t>(std::ceil(p));return values[lo]+(values[hi]-values[lo])*(p-lo);};
-   double age_sum=0,infer_sum=0;for(const double value:ages)age_sum+=value;for(const double value:inference)infer_sum+=value;
-   std::cout<<"latest_pipeline_frames="<<count<<" skipped="<<skipped<<" capture_sequence="<<cursor
+   double age_sum=0,infer_sum=0,wait_sum=0;
+   for(const double value:ages)age_sum+=value;
+   for(const double value:inference)infer_sum+=value;
+   for(const double value:consumer_wait)wait_sum+=value;
+   std::cout<<"latest_pipeline_frames="<<count<<" skipped="<<skipped<<" pointer_only="<<pointer_only<<" capture_sequence="<<cursor
             <<" present_to_decision_mean_ms="<<(ages.empty()?0:age_sum/ages.size())<<" p95_ms="<<p95(ages)
-            <<" infer_mean_ms="<<(inference.empty()?0:infer_sum/inference.size())<<" infer_p95_ms="<<p95(inference)<<'\n';return 0;
+            <<" infer_mean_ms="<<(inference.empty()?0:infer_sum/inference.size())<<" infer_p95_ms="<<p95(inference)
+            <<" consumer_wait_mean_ms="<<(consumer_wait.empty()?0:wait_sum/consumer_wait.size())
+            <<" consumer_wait_p95_ms="<<p95(consumer_wait)<<'\n';return 0;
   }
   if(paired)runtime_log("pair capture="+std::to_string(capture.capture_width())+"x"+std::to_string(capture.capture_height())+
                        " focus="+std::to_string(pair_focus.width)+"x"+std::to_string(pair_focus.height));
@@ -269,7 +277,8 @@ int main(int argc,char** argv){
    row.grab_start=std::chrono::steady_clock::now();
    std::string error;mrzh::CaptureResult capture_result=mrzh::CaptureResult::frame;
    if(latest_capture){
-    const auto event=latest_capture->next(incoming,capture_cursor,error);
+    const auto event=latest_capture->next(incoming,capture_cursor,error,true);
+    if(event==mrzh::CaptureSignal::idle)continue;
     if(event==mrzh::CaptureSignal::frame)std::swap(frame,incoming);
     if(event==mrzh::CaptureSignal::recoverable_error){capture_result=mrzh::CaptureResult::recoverable_error;}
     else if(event==mrzh::CaptureSignal::recovered){
@@ -281,6 +290,8 @@ int main(int argc,char** argv){
     if(capture_result==mrzh::CaptureResult::frame)std::swap(frame,incoming);
    }
    row.ready=std::chrono::steady_clock::now();
+   if(frame.presented_at!=std::chrono::steady_clock::time_point{})
+     frame.present_age_ms=std::chrono::duration<double,std::milli>(row.ready-frame.presented_at).count();
    if(capture_result==mrzh::CaptureResult::timeout){++timeouts;continue;}
    if(capture_result==mrzh::CaptureResult::recoverable_error){if(calibration.running())calibration.stop(*pair,*preview,L"采集异常，标定已停止");frame.bgra.clear();mouse_output.reset();tracker.reset();target_lock.reset();sync.reset();controller.reset();if(preview)preview->set_output_status(L"画面采集中断，鼠标输出已暂停，正在自动恢复",true);runtime_log(error);if(!latest_capture){Sleep(250);std::string recovery_error;if(capture.recover(recovery_error)){if(overlay)overlay->reposition(capture.capture_left(),capture.capture_top(),capture.capture_width(),capture.capture_height());runtime_log("DXGI capture recovered; aim state preserved; "+capture.description());}else runtime_log("DXGI recovery retry failed: "+recovery_error);}continue;}
    if(capture_result==mrzh::CaptureResult::fatal_error)throw std::runtime_error(error);
@@ -302,6 +313,7 @@ int main(int argc,char** argv){
    if(calibration.automatic()&&!output_armed){
     mouse_output.reset();calibration.stop(*pair,*preview,L"已关闭输入，程序标定停止");
    }
+   auto response=camera.automatic;
    if(preview && paired){
     HWND fg=GetForegroundWindow();
     if(fg!=active_game){
@@ -319,13 +331,16 @@ int main(int argc,char** argv){
         row.sync.keys=hints.sample(held,row.ready);
       }else hints={};
       row.sync.hand=preview->hand.sample(row.ready,camera.hand);
-      row.sync.automatic=mouse_output.sample(row.ready,camera.automatic);
+      if(dual && !calibration.running())response=camera.for_frame(frame.present_age_ms,sync.timing_weight());
+      row.sync.automatic=mouse_output.sample(row.ready,response);
     }
    }
+   row.auto_delay_ms=response.delay_ms;
+   const auto observed=sync.observation(row.ready,response.delay_ms-camera.automatic.delay_ms);
    const auto input_read=std::chrono::steady_clock::now();
    const mrzh::SentMotion::XY center{frame.width*.5f,frame.height*.5f};
    auto target=dual?sync.update(detections,center,active.preferred_class,active.single_target_lock,
-         active.lock_radius,row.ready,camera.automatic.delay_ms,row.sync):
+         active.lock_radius,observed,camera.automatic.delay_ms,row.sync):
          target_lock.select(detections,center[0],center[1],active.preferred_class,active.single_target_lock,active.lock_radius);
    if(dual && row.sync.state==mrzh::SyncFrame::acquired){controller.reset();tracker.reset();}
    std::optional<std::array<float,2>> predicted;float control_x=0,control_y=0;
@@ -336,7 +351,7 @@ int main(int argc,char** argv){
     const float error_y=dual?row.sync.command[1]:target->center_y()-center[1];
     if(mrzh::uses_budget(path))budget=mrzh::SentMotion::Budget{row.ready,{error_x,error_y},mrzh::uses_close_range(path)};
     if(dual){
-      budget=row.sync.budget(row.ready,camera.automatic);
+      budget=row.sync.budget(row.ready,camera.automatic,response);
       predicted=mrzh::SentMotion::XY{center[0]+error_x,center[1]+error_y};
       row.unseen=row.sync.pending();
     }else if(mrzh::uses_feedback(path))row.unseen=mouse_output.unseen(row.ready);
@@ -366,6 +381,8 @@ int main(int argc,char** argv){
     mouse_output.reset(output_armed&&row.aim&&mrzh::uses_budget(path));
    row.dt_ms=dt*1000.;row.inference_ms=inference_ms;row.timeouts=latest_capture?frame.capture_timeouts:timeouts;timeouts=0;
    row.accumulated=frame.accumulated;row.capture_skipped=frame.capture_skipped;row.present_age_ms=frame.present_age_ms;
+   row.pointer_only_skipped=frame.pointer_only_skipped;
+   row.consumer_wait_ms=frame.consumer_wait_ms;
    row.acquire_ms=frame.acquire_ms;row.copy_submit_ms=frame.copy_submit_ms;
    row.map_wait_ms=frame.map_wait_ms;row.row_copy_ms=frame.row_copy_ms;
    row.left=capture.capture_left();row.top=capture.capture_top();

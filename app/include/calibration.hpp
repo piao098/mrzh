@@ -3,7 +3,9 @@
 #include "probe.hpp"
 #include "pair_detector.hpp"
 #include "preview.hpp"
+#include <algorithm>
 #include <cmath>
+#include <vector>
 #include <functional>
 
 namespace mrzh {
@@ -14,6 +16,7 @@ class Calibration {
   bool active{},program{},confirmed{};
   int samples{};
   Probe probe;
+  std::vector<double> ages;
   void load(const std::string& key,SentMotion::Response& r){
     const auto get=[&](const char* suffix,float fallback,float low,float high){
       const float v=config.get_float("camera",key+suffix,fallback);
@@ -24,7 +27,15 @@ class Calibration {
   }
  public:
   Camera camera;
-  explicit Calibration(Config& cfg):config(cfg){load("hand",camera.hand);load("auto",camera.automatic);}
+  explicit Calibration(Config& cfg):config(cfg){
+    load("hand",camera.hand);load("auto",camera.automatic);
+    // Older installations only have a ready-clock fit. Use the measured
+    // reference for the previous 32/30 profile; leave unknown profiles alone.
+    const auto& r=camera.automatic;
+    const auto age=config.get_float("camera","auto_age_ms",r.delay_ms==32 && r.spread_ms==30?6.f:0.f);
+    camera.reference_ms=std::isfinite(age)&&age>0&&age<=96?age:0.f;
+    if(!config.get_bool("camera","age_compensation",true))camera.age_weight=0;
+  }
   bool running() const{return active;}
   bool automatic() const{return active&&program;}
   bool measuring() const{return automatic()&&confirmed;}
@@ -41,7 +52,8 @@ class Calibration {
   std::string settings() const{
     const auto describe=[](const SentMotion::Response& r){return std::to_string(r.scale[0])+","+std::to_string(r.scale[1])+","+std::to_string(r.delay_ms)+","+std::to_string(r.spread_ms);};
     return "hand="+describe(camera.hand)+" auto="+describe(camera.automatic)+
-           " sync_limit="+describe(SyncFrame::output_response(camera.automatic));
+           " sync_limit="+describe(SyncFrame::output_response(camera.automatic))+
+           " auto_age_ms="+std::to_string(camera.reference_ms)+" age_weight="+std::to_string(camera.age_weight);
   }
   void stop(PairDetector& pair,PreviewWindow& panel,const wchar_t* message){
     active=false;pair.calibration_cancel();panel.calibration_status(message,false);
@@ -51,7 +63,7 @@ class Calibration {
     if(folder.empty()){panel.calibration_status(L"无法创建标定记录",false);return;}
     if(!panel.raw_available()){panel.calibration_status(L"物理鼠标未接入，无法区分两路输入",false);return;}
     if(automatic&&!panel.output_armed()){panel.calibration_status(L"程序标定需要开启前台输入授权",false);return;}
-    pair.calibration_start(folder);start={};active=true;program=automatic;confirmed=false;remaining=0;samples=0;
+    pair.calibration_start(folder);start={};active=true;program=automatic;confirmed=false;remaining=0;samples=0;ages.clear();
     const auto duration=std::to_wstring(calibration_seconds)+L" 秒";
     panel.calibration_status(program?L"站定对准静物，回游戏按开关键\n镜头自动小幅移动 "+duration+L"，再按停止"
                                     :L"请切回游戏，朝静物左右、上下\n交替来回移动鼠标，共 "+duration,true);
@@ -63,6 +75,7 @@ class Calibration {
     const auto ms=[](Time t){return std::chrono::duration<double,std::milli>(t.time_since_epoch()).count();};
     const double elapsed=ms(ready)-ms(start);
     pair.calibration_sample(frame,ms(ready),ms(read),row);
+    if(program && frame.present_age_ms>=0)ages.push_back(frame.present_age_ms);
     ++samples;
     if(elapsed<calibration_seconds*1000){
       const int left=calibration_seconds-int(elapsed/1000);
@@ -90,7 +103,16 @@ class Calibration {
     };
     if(program){
       // Shared timing: do not replace a working channel with a partial fit.
-      if(fit[4]>0 && fit[5]>0)apply(4,"auto",L" 程序",candidate.automatic);
+      if(fit[4]>0 && fit[5]>0){
+        apply(4,"auto",L" 程序",candidate.automatic);
+        candidate.reference_ms=0;
+        if(ages.size()*2>=static_cast<size_t>(samples)){
+          auto mid=ages.begin()+ages.size()/2;
+          std::nth_element(ages.begin(),mid,ages.end());
+          if(*mid<=96)candidate.reference_ms=static_cast<float>(*mid);
+        }
+        next.set("camera","auto_age_ms",std::to_string(candidate.reference_ms));
+      }
     }
     else apply(0,"hand",L" 手动",candidate.hand);
     if(!changed.empty()){

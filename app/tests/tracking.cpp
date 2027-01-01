@@ -24,14 +24,19 @@ static float blend(const SyncFrame& z,int a,const ImmAxis::Estimate& p){
 int main(int argc,char** argv){
   std::ios::sync_with_stdio(false);std::cin.tie(nullptr);
   const std::string_view mode=argc>1?argv[1]:"";
+  const bool timing=mode=="--timing";
   const bool forecast=mode=="--forecast";
   const bool reversal=argc==3 && std::string_view(argv[2])=="--turn";
-  if((argc>2 && !reversal) || (!mode.empty() && !forecast && mode!="--imm" &&
+  if((argc>2 && !reversal) || (!mode.empty() && !timing && !forecast && mode!="--imm" &&
       mode!="--blend" && mode!="--assist"))return 1;
   std::array<ImmAxis,2> model;
   SentMotion::Response estimate,scene;
   for(auto* r:{&estimate,&scene})
     if(!(std::cin>>r->scale[0]>>r->scale[1]>>r->delay_ms>>r->spread_ms))return 1;
+  float clock_weight=0;
+  Camera control,simulation;
+  control.automatic=estimate;simulation.automatic=scene;
+  if(timing && !(std::cin>>control.age_weight>>simulation.age_weight>>clock_weight))return 1;
   AimmyPointerMotion controller(AimmyPath::sync,.68f,true,1,4,2);
   RelativeMotionAccumulator counts;
   SyncTrack track;
@@ -42,18 +47,23 @@ int main(int argc,char** argv){
   while(std::cin>>state>>ready>>sent>>dt>>gap>>error[0]>>error[1]
         >>hand[0]>>hand[1]>>pending[0]>>pending[1]>>hint[0]>>hint[1]>>old[0]>>old[1]){
     const auto now=tick(ready);
-    const auto before=logged.sample(now,scene),after=trial.sample(now,scene);
+    double age=-1;
+    if(timing && !(std::cin>>age))return 1;
+    const auto actual=simulation.for_frame(age);
+    const auto before=logged.sample(now,actual),after=trial.sample(now,actual);
     if(state!=SyncFrame::continued){
       track.reset();controller.reset();counts.reset();
       for(int a=0;a<2;++a)anchor[a]=before.visible[a]-after.visible[a];
     }
     for(int a=0;a<2;++a)error[a]+=before.visible[a]-after.visible[a]-anchor[a];
+    const auto response=control.for_frame(age,clock_weight==2?track.timing_weight():1.f);
     SyncFrame z;
     z.hand.visible=hand;z.hand.pending=pending;z.keys.hint=hint;
-    if(!forecast)z.automatic=trial.sample(now,estimate);
+    if(!forecast)z.automatic=trial.sample(now,response);
     Detection point{error[0],error[1],error[0],error[1],1,1,BadgeCenters{0,0,gap,0}};
-    const bool selected=track.update({point},{},1,true,112,now,estimate.delay_ms,z).has_value();
-    if(!mode.empty()){
+    const auto observed=track.observation(now,clock_weight?response.delay_ms-estimate.delay_ms:0.f);
+    const bool selected=track.update({point},{},1,true,112,observed,estimate.delay_ms,z).has_value();
+    if(!mode.empty() && !timing){
       // Forecast input contains recorded cumulative camera motion in hand.
       // In closed loop use the simulated camera instead.
       const auto begin=std::chrono::steady_clock::now();
@@ -87,7 +97,7 @@ int main(int argc,char** argv){
     if(selected){
       const float interval=z.state==SyncFrame::continued?z.age_ms:dt;
       auto raw=z.drive(controller,estimate,.001f*interval,1);
-      move=trial.limit(z.budget(now,estimate),counts.step(raw[0],raw[1],1,200));
+      move=trial.limit(z.budget(now,estimate,response),counts.step(raw[0],raw[1],1,200));
     }else{controller.reset();counts.reset();}
     if(move!=SentMotion::Counts{})trial.record(tick(sent),move);
     if(old!=SentMotion::Counts{})logged.record(tick(sent),old);

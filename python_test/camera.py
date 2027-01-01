@@ -108,7 +108,7 @@ class Session:
         self.screen = np.zeros(2)
         self.window = cv.createHanningWindow((320, 320), cv.CV_32F)
 
-    def sample(self, pixels, width, height, ready, read, hx, hy, ax, ay, motion=0, sent=0):
+    def sample(self, pixels, width, height, ready, read, hx, hy, ax, ay, motion=0, sent=0, presented=-1):
         frame = np.frombuffer(pixels, np.uint8).reshape(height, width, 4)
         small = cv.resize(frame, (320, 320), interpolation=cv.INTER_AREA)
         gray = cv.cvtColor(small, cv.COLOR_BGRA2GRAY).astype(np.float32)
@@ -120,12 +120,12 @@ class Session:
             else:
                 quality = 0.
         self.previous = gray
-        self.rows.append([ready, read, hx, hy, ax, ay, *self.screen, quality, motion, sent])
+        self.rows.append([ready, read, hx, hy, ax, ay, *self.screen, quality, motion, sent, presented])
 
     def finish(self):
         path = self.folder / f'calibration-{int(self.rows[0][0])}.csv'
         with path.open('w', newline='') as file:
             writer = csv.writer(file)
-            writer.writerow('ready_ms,read_ms,hand_x,hand_y,auto_x,auto_y,scene_x,scene_y,quality,motion,sent_ms'.split(','))
+            writer.writerow('ready_ms,read_ms,hand_x,hand_y,auto_x,auto_y,scene_x,scene_y,quality,motion,sent_ms,present_ms'.split(','))
             writer.writerows(self.rows)
         return tuple(map(float, fit(self.rows).ravel()))

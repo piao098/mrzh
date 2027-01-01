@@ -16,9 +16,12 @@ struct Frame {
   std::vector<std::uint8_t> bgra;
   unsigned accumulated{};
   double present_age_ms{-1}; // -1: no desktop presentation timestamp
+  std::chrono::steady_clock::time_point presented_at{};
+  std::chrono::steady_clock::time_point captured_at{};
+  double consumer_wait_ms{};
   double acquire_ms{}, copy_submit_ms{}, map_wait_ms{}, row_copy_ms{};
   std::uint64_t capture_sequence{}, capture_skipped{};
-  unsigned capture_timeouts{};
+  unsigned capture_timeouts{}, pointer_only_skipped{};
   std::uint64_t desktop_sequence{};
   bool same_crop(const Frame& other) const {
     if(width!=other.width||height!=other.height||bgra.size()!=other.bgra.size())return false;
@@ -37,11 +40,11 @@ struct CaptureMargin {
     return 2 * ((nominal * display_height + 1440) / 2880);
   }
 };
-enum class CaptureResult { frame, timeout, recoverable_error, fatal_error };
+enum class CaptureResult { frame, timeout, pointer_only, recoverable_error, fatal_error };
 class DxgiCapture {
  public:
   DxgiCapture(int output_index, int width, int height, CaptureMargin margin={});
-  CaptureResult grab(Frame& frame, int timeout_ms, std::string& error);
+  CaptureResult grab(Frame& frame, int timeout_ms, std::string& error, bool skip_pointer_only=false);
   bool recover(std::string& error) noexcept;
   [[nodiscard]] const std::string& description() const{return description_;}
   [[nodiscard]] int desktop_left() const{return desktop_left_;}
@@ -67,7 +70,7 @@ class DxgiCapture {
   int width_{}, height_{}, source_x_{}, source_y_{};
 };
 
-enum class CaptureSignal { frame, recoverable_error, recovered, fatal_error };
+enum class CaptureSignal { frame, idle, recoverable_error, recovered, fatal_error };
 
 // A single replaceable latest-frame slot. DXGI work stays on its producer
 // thread; consumers exchange frame-buffer ownership and observe skipped frames.
@@ -77,7 +80,7 @@ class LatestCapture {
   ~LatestCapture();
   LatestCapture(const LatestCapture&)=delete;
   LatestCapture& operator=(const LatestCapture&)=delete;
-  CaptureSignal next(Frame& frame, std::uint64_t& cursor, std::string& error);
+  CaptureSignal next(Frame& frame, std::uint64_t& cursor, std::string& error, bool pump_panel=false);
  private:
   struct Signal { CaptureSignal kind; std::string error; };
   void run(std::stop_token stop);
@@ -87,7 +90,6 @@ class LatestCapture {
   std::mutex mutex_;
   std::condition_variable ready_;
   Frame latest_;
-  std::chrono::steady_clock::time_point latest_ready_{};
   std::uint64_t generation_{};
   bool available_{}, stopped_{};
   std::deque<Signal> signals_;

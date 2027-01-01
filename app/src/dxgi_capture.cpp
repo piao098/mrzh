@@ -40,7 +40,7 @@ void DxgiCapture::initialize(){
   if(FAILED(device_->CreateTexture2D(&desc,nullptr,&staging_))) throw std::runtime_error("staging texture creation failed");
 }
 bool DxgiCapture::recover(std::string& error) noexcept{try{initialize();error.clear();return true;}catch(const std::exception& e){error=e.what();return false;}}
-CaptureResult DxgiCapture::grab(Frame& frame,int timeout_ms,std::string& error){
+CaptureResult DxgiCapture::grab(Frame& frame,int timeout_ms,std::string& error,bool skip_pointer_only){
   error.clear();if(!duplication_) {error="DXGI duplication is not initialized";return CaptureResult::recoverable_error;}
   DXGI_OUTDUPL_FRAME_INFO info{}; Microsoft::WRL::ComPtr<IDXGIResource> resource;
   const auto acquire_start=std::chrono::steady_clock::now();
@@ -49,6 +49,10 @@ CaptureResult DxgiCapture::grab(Frame& frame,int timeout_ms,std::string& error){
   if(acquired==DXGI_ERROR_WAIT_TIMEOUT)return CaptureResult::timeout;
   if(acquired==DXGI_ERROR_ACCESS_LOST||acquired==DXGI_ERROR_DEVICE_REMOVED||acquired==DXGI_ERROR_DEVICE_RESET||acquired==DXGI_ERROR_SESSION_DISCONNECTED){error="recoverable AcquireNextFrame failure: "+std::to_string(static_cast<unsigned long>(acquired));return CaptureResult::recoverable_error;}
   if(FAILED(acquired)){error="AcquireNextFrame failed: "+std::to_string(static_cast<unsigned long>(acquired));return CaptureResult::fatal_error;}
+  if(skip_pointer_only && !info.LastPresentTime.QuadPart && !info.AccumulatedFrames){
+    duplication_->ReleaseFrame();
+    return CaptureResult::pointer_only;
+  }
   Microsoft::WRL::ComPtr<ID3D11Texture2D> desktop;
   if(FAILED(resource.As(&desktop))){duplication_->ReleaseFrame();error="desktop resource conversion failed";return CaptureResult::recoverable_error;}
   D3D11_BOX box{static_cast<UINT>(source_x_),static_cast<UINT>(source_y_),0,static_cast<UINT>(source_x_+width_),static_cast<UINT>(source_y_+height_),1};
@@ -61,18 +65,28 @@ CaptureResult DxgiCapture::grab(Frame& frame,int timeout_ms,std::string& error){
   frame.map_wait_ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-map_start).count();
   frame.width=width_; frame.height=height_; frame.bgra.resize(static_cast<size_t>(width_)*height_*4);
   const auto row_copy_start=std::chrono::steady_clock::now();
-  for(int row=0;row<height_;++row) std::memcpy(frame.bgra.data()+static_cast<size_t>(row)*width_*4,static_cast<const std::uint8_t*>(mapped.pData)+static_cast<size_t>(row)*mapped.RowPitch,static_cast<size_t>(width_)*4);
+  const auto bytes=static_cast<size_t>(width_)*4;
+  if(mapped.RowPitch==bytes)std::memcpy(frame.bgra.data(),mapped.pData,frame.bgra.size());
+  else for(int row=0;row<height_;++row)
+    std::memcpy(frame.bgra.data()+row*bytes,static_cast<const std::uint8_t*>(mapped.pData)+static_cast<size_t>(row)*mapped.RowPitch,bytes);
   frame.row_copy_ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-row_copy_start).count();
   context_->Unmap(staging_.Get(),0);duplication_->ReleaseFrame();
   frame.accumulated=info.AccumulatedFrames;
-  // A pointer-only grab can replace an unseen desktop update in LatestCapture.
+  // Desktop updates get a new sequence; pointer-only events are ignored by LatestCapture.
   if(info.AccumulatedFrames || info.LastPresentTime.QuadPart)++desktop_sequence_;
   frame.desktop_sequence=desktop_sequence_;
-  frame.capture_sequence=0;frame.capture_skipped=0;frame.capture_timeouts=0;
+  frame.capture_sequence=0;frame.capture_skipped=0;frame.capture_timeouts=0;frame.pointer_only_skipped=0;
+  frame.consumer_wait_ms=0;
   LARGE_INTEGER ticks{},frequency{};
-  frame.present_age_ms=-1;
-  if(info.LastPresentTime.QuadPart && QueryPerformanceCounter(&ticks) && QueryPerformanceFrequency(&frequency))
+  frame.present_age_ms=-1;frame.presented_at={};
+  if(info.LastPresentTime.QuadPart && QueryPerformanceCounter(&ticks) && QueryPerformanceFrequency(&frequency)){
+    const auto sampled_at=std::chrono::steady_clock::now();
     frame.present_age_ms=1000.0*(ticks.QuadPart-info.LastPresentTime.QuadPart)/frequency.QuadPart;
+    if(frame.present_age_ms>=0)
+      frame.presented_at=sampled_at-std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+          std::chrono::duration<double,std::milli>(frame.present_age_ms));
+  }
+  frame.captured_at=std::chrono::steady_clock::now();
   return CaptureResult::frame;
 }
 
@@ -96,18 +110,23 @@ void LatestCapture::signal(CaptureSignal kind,std::string error){
 }
 
 void LatestCapture::run(std::stop_token stop){
-  Frame captured;unsigned timeouts=0;
+  Frame captured;unsigned timeouts=0,pointer_only=0;
   while(!stop.stop_requested()){
     std::string error;
-    const auto result=capture_.grab(captured,timeout_ms_,error);
+    const auto result=capture_.grab(captured,timeout_ms_,error,true);
     if(result==CaptureResult::timeout){++timeouts;continue;}
+    if(result==CaptureResult::pointer_only){++pointer_only;continue;}
     if(result==CaptureResult::frame){
       captured.capture_timeouts=timeouts;timeouts=0;
+      captured.pointer_only_skipped=pointer_only;pointer_only=0;
       {
         std::lock_guard lock(mutex_);
+        if(available_){
+          captured.pointer_only_skipped+=latest_.pointer_only_skipped;
+          captured.capture_timeouts+=latest_.capture_timeouts;
+        }
         std::swap(latest_,captured);
         latest_.capture_sequence=++generation_;
-        latest_ready_=std::chrono::steady_clock::now();
         available_=true;
       }
       ready_.notify_one();
@@ -133,20 +152,28 @@ void LatestCapture::run(std::stop_token stop){
   ready_.notify_all();
 }
 
-CaptureSignal LatestCapture::next(Frame& frame,std::uint64_t& cursor,std::string& error){
+CaptureSignal LatestCapture::next(Frame& frame,std::uint64_t& cursor,std::string& error,bool pump_panel){
   std::unique_lock lock(mutex_);
-  ready_.wait(lock,[this,&cursor]{return !signals_.empty()||(available_&&generation_>cursor)||stopped_;});
+  const auto available=[this,&cursor]{return !signals_.empty()||(available_&&generation_>cursor)||stopped_;};
+  // A static desktop can produce pointer-only notifications indefinitely.
+  // Let the panel pump stop/close events without processing an old frame.
+  if(pump_panel){
+    if(!ready_.wait_for(lock,std::chrono::milliseconds(16),available))return CaptureSignal::idle;
+  }else ready_.wait(lock,available);
   if(!signals_.empty()){
     auto event=std::move(signals_.front());signals_.pop_front();error=std::move(event.error);return event.kind;
   }
   if(available_&&generation_>cursor){
     std::swap(frame,latest_);
+    available_=false;
     const auto sequence=generation_;
-    const auto captured_at=latest_ready_;
     frame.capture_skipped=sequence-cursor-1;
     cursor=sequence;
-    if(frame.present_age_ms>=0)frame.present_age_ms+=std::chrono::duration<double,std::milli>(
-        std::chrono::steady_clock::now()-captured_at).count();
+    frame.consumer_wait_ms=std::chrono::duration<double,std::milli>(
+        std::chrono::steady_clock::now()-frame.captured_at).count();
+    if(frame.presented_at!=std::chrono::steady_clock::time_point{})
+      frame.present_age_ms=std::chrono::duration<double,std::milli>(
+          std::chrono::steady_clock::now()-frame.presented_at).count();
     error.clear();
     return CaptureSignal::frame;
   }

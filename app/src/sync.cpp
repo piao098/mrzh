@@ -72,6 +72,16 @@ SyncFrame::XY SyncFrame::drive(AimmyPointerMotion& controller,SentMotion::Respon
   }
   return out;
 }
+float SyncTrack::timing_weight() const{
+  if(!last_ || missing_)return 0.f;
+  const float moving=ramp((std::hypot(velocity_[0],velocity_[1])-.2f)/.45f);
+  return moving*ramp((gap(*last_)-240.f)/200.f);
+}
+SyncTrack::Time SyncTrack::observation(Time ready,float shift_ms) const{
+  const auto adjusted=ready-std::chrono::microseconds(std::llround(shift_ms*1000));
+  // A missing timestamp adjacent to a valid one must not reverse time.
+  return last_ && adjusted<=last_time_ ? std::max(ready,last_time_+std::chrono::milliseconds(1)) : adjusted;
+}
 std::optional<Detection> SyncTrack::update(const std::vector<Detection>& points,XY center,
     int preferred,bool lock,float radius,Time ready,float delay,SyncFrame& row){
   if(!row.fresh){row.state=SyncFrame::repeated;return {};}

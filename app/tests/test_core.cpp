@@ -63,6 +63,13 @@ int main(){
       sent.record(now,first);
       const auto later=now+milliseconds(38);
       assert(sent.sample(later,measured).visible[0]>12);
+      Camera camera;camera.automatic=measured;
+      const auto older=camera.for_frame(14);
+      assert(camera.for_frame(-1).delay_ms==32 && camera.for_frame(14,0).delay_ms==32);
+      assert(older.delay_ms==34 && camera.for_frame(90).delay_ms==38);
+      assert(sent.sample(later,older).visible==sent.sample(later-milliseconds(2),measured).visible);
+      const auto adjusted=frame.budget(later,measured,older);
+      assert(adjusted.response.delay_ms==50 && adjusted.measured.delay_ms==34);
       frame.state=SyncFrame::continued;frame.command={60,0};
       frame.age_ms=12;frame.observe_closing({100,0},frame.command,measured.delay_ms);
       assert(sent.limit(frame.budget(later,measured),{100,0})[0]==0);
@@ -75,6 +82,8 @@ int main(){
     for(int close_target=0;close_target<2;++close_target){
       track.reset();
       for(int i=0;i<12;++i)assert(step(i*8,{point(i*8.f,close_target?445:200)}));
+      assert(track.timing_weight()==float(close_target));
+      assert(track.observation(now+milliseconds(89),6)>now+milliseconds(88));
       assert(z.lead[0]==40.f);
       assert(step(96,{point(88,close_target?445:200)}));
       stopped[close_target]=z.lead[0];

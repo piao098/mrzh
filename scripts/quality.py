@@ -8,7 +8,7 @@ import subprocess
 import numpy as np
 
 
-def load(folder, last=None):
+def load(folder, last=None, *, ages=False):
     with (folder/'moves.csv').open() as f:
         sends = {int(r['frame']): r for r in csv.DictReader(f) if r.get('status')=='sent'}
     rows = []
@@ -24,13 +24,13 @@ def load(folder, last=None):
             rows.append([r['lock_state'],r['ready_ms'],m.get('send_ms',r['decision_ms']),r['dt_ms'],
                          int(r['blue_x'])-int(r['red_x']),r['error_x'],r['error_y'],r['hand_x'],r['hand_y'],
                          r['hand_pending_x'],r['hand_pending_y'],r['hint_x'],r['hint_y'],
-                         m.get('sent_x',0),m.get('sent_y',0),r['camera_x'],r['camera_y']])
+                         m.get('sent_x',0),m.get('sent_y',0),r['camera_x'],r['camera_y']] + ([r['present_age_ms']] if ages else []))
     if not rows:
         raise ValueError('No active tracking points')
     return np.array(rows,float)
 
 
-def replay(rows, exe, hand, estimate, scene, retime=False, mode=None, turn=False):
+def replay(rows, exe, hand, estimate, scene, retime=False, mode=None, turn=False, timing=None):
     data=rows[:,:15].copy()
     t=data[:,1]
     counts=data[:,7:9].copy()
@@ -49,6 +49,10 @@ def replay(rows, exe, hand, estimate, scene, retime=False, mode=None, turn=False
         data[:,7:9]=np.cumsum(rows[:,15:17],axis=0)
     stream=io.StringIO()
     print(*estimate,*scene,file=stream)
+    if timing is not None:
+        mode='--timing'
+        print(*timing,file=stream)
+        data=np.c_[data,rows[:,17]]
     np.savetxt(stream,data,fmt='%.12g')
     command=[str(exe)]+([mode] if mode else [])+(['--turn'] if turn else [])
     text=subprocess.check_output(command,input=stream.getvalue(),text=True)

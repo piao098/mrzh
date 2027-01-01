@@ -5,6 +5,17 @@
 namespace mrzh {
 struct Camera {
   SentMotion::Response hand,automatic;
+  // The ready-clock fit already includes the typical desktop age. Only
+  // compensate its deviation, never the full age or the OS send time twice.
+  float reference_ms{6.f};
+  float age_weight{.25f};
+  SentMotion::Response for_frame(double age_ms,float weight=1.f) const {
+    auto r=automatic;
+    if(reference_ms<=0 || !std::isfinite(age_ms) || age_ms<0)return r;
+    const float correction=std::clamp(weight*age_weight*(float(age_ms)-reference_ms),-6.f,6.f);
+    r.delay_ms=std::clamp(r.delay_ms+correction,12.f,96.f);
+    return r;
+  }
 };
 // Physical key state only. A key transition can qualify an observed change,
 // never create a displacement or reset the track.
@@ -33,10 +44,13 @@ struct SyncFrame {
   static SentMotion::Response output_response(SentMotion::Response measured);
   void observe_closing(XY previous,XY error,float delay);
   SentMotion::Budget budget(SentMotion::Time ready,SentMotion::Response response) const{
+    return budget(ready,response,response);
+  }
+  SentMotion::Budget budget(SentMotion::Time ready,SentMotion::Response response,SentMotion::Response frame) const{
     auto guard=closing;
     for(int a=0;a<2;++a)guard[a]=std::max(guard[a],restraint[a]);
     return {ready,command,true,output_response(response),hand.pending,lead,true,
-            state==acquired || state==resumed,response,guard,pursuit};
+            state==acquired || state==resumed,frame,guard,pursuit};
   }
   XY drive(AimmyPointerMotion& controller,SentMotion::Response response,float dt,float y_scale) const;
   enum State { idle, acquired, continued, holding, resumed, ambiguous, repeated } state{};
@@ -49,6 +63,10 @@ class SyncTrack {
   using XY=SentMotion::XY;
   std::optional<Detection> update(const std::vector<Detection>& points,XY center,
       int preferred,bool lock,float radius,Time ready,float delay,SyncFrame& row);
+  // Timing for this frame must be chosen before association. Use only
+  // the last confirmed badge gap and speed, not an unconfirmed candidate.
+  float timing_weight() const;
+  Time observation(Time ready,float shift_ms) const;
   void reset(){*this=SyncTrack{};}
  private:
   struct Point {Time t; XY world,error;};
