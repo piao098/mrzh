@@ -114,6 +114,9 @@ SyncFrame::XY SyncFrame::drive(AimmyPointerMotion& controller,SentMotion::Respon
     out[0]*=1.f-.25f*far_factor;
     out[1]*=1.f-.075f*far_factor;
   }
+  if(state==continued && range_gain>1.f){
+    for(auto& axis:out)axis*=range_gain;
+  }
   for(int a=0;a<2;++a){
     if(approach[a]>0){
       const bool tight=policy==NearPolicy::tight;
@@ -210,6 +213,9 @@ std::optional<Detection> SyncTrack::update(const std::vector<Detection>& points,
   // Badge separation is a proxy for apparent size, not metric depth.
   row.near_factor=ramp((near_gap(*selected)-300.f)/140.f);
   row.far_factor=selected->badges?ramp((320.f-gap(*selected))/100.f):0.f;
+  // Fade out before the close ring controller starts, without changing far restraint.
+  row.range_gain=selected->badges && selected->badges->ring ?
+      1.f+.03f*ramp((360.f-gap(*selected))/40.f):1.f;
   if(!last_ || missing_ || row.age_ms>48.f || !lock){
     count_=0;
     segment_start_=ready;

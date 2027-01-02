@@ -39,6 +39,7 @@ struct SyncFrame {
   MotionKeys keys{};
   XY confidence{},key_cut{},brake{};
   float age_ms{},near_factor{},far_factor{};
+  float range_gain{1.f}; // Mid/far ring correction only; never used for prediction or budgets.
   XY restraint{},pursuit{};
   XY hold_delta{},catchup_gain{},stall{},turn_cut{};
   float near_chase_y{}; // blend weight before turn reduction and send limits

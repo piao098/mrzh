@@ -211,7 +211,7 @@ int main(int argc,char** argv){
   const auto label=policy==mrzh::NearPolicy::tight?"near3-tight":
                    policy==mrzh::NearPolicy::hold?"near4-hold":
                    policy==mrzh::NearPolicy::near2?"near2":"near3-balanced";
-  runtime_log("camera raw="+std::to_string(preview&&preview->raw_available())+" "+calibration.settings()+" sync_policy="+label+" motion_keys=caps");
+  runtime_log("camera raw="+std::to_string(preview&&preview->raw_available())+" "+calibration.settings()+" sync_policy="+label+" motion_keys=caps mid_far_gain=1.03");
   const auto calibration_error=[&](const std::exception& e){
     mouse_output.reset();runtime_log(e.what());calibration.stop(*pair,*preview,L"标定失败，请检查日志");
   };

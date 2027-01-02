@@ -189,9 +189,11 @@ int main(){
     std::cout<<"relative stop, far/near lead="<<stopped[0]<<'/'<<stopped[1]<<" px\n";
     // Isolate distance from centre error and controller history.
     {
-      auto request=[&](int gap,SyncFrame::State state){
+      auto request=[&](int gap,SyncFrame::State state,bool ring=false){
         track.reset();
-        assert(step(0,{point(30,gap)}));
+        auto target=point(30,gap);
+        target.badges->ring=ring;
+        assert(step(0,{target}));
         z.state=state;
         z.command={30,-30};
         AimmyPointerMotion controller(AimmyPath::sync,.68f,true,1,4,2);
@@ -202,6 +204,14 @@ int main(){
       assert(request(320,SyncFrame::continued)==full);
       assert(request(200,SyncFrame::acquired)==full);
       assert(request(200,SyncFrame::resumed)==full);
+      assert(request(200,SyncFrame::acquired,true)==full);
+      assert(request(200,SyncFrame::resumed,true)==full);
+      for(int gap:{200,270,320,340,360,400}){
+        const auto base=request(gap,SyncFrame::continued);
+        const auto ring=request(gap,SyncFrame::continued,true);
+        const float gain=gap<=320?1.03f:gap==340?1.015f:1.f;
+        for(int a=0;a<2;++a)assert(std::abs(ring[a]/base[a]-gain)<1e-5f);
+      }
       for(int gap:{200,220,270}){
         const auto reduced=request(gap,SyncFrame::continued);
         const float weight=gap==270?.5f:1.f;
