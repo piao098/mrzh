@@ -1,5 +1,9 @@
 # 端到端延迟优化接手文档
 
+## 2027-01-02 14:47：极近落点微调
+
+用户认可 14:31 这局的跟踪手感，反馈极近落点偏高。重开「稳锁 MRZH」后核对 `near4-hold` 和 `down22`。对照版本是 `7443712`（同一控制、`down18`），回退本次改动只需恢复该版本的 `python_test/skull_pair.py`、`app/src/main.cpp`、`scripts/check_pair.py` 并重建。切换 `balanced` 只切换控制，不还原落点。见[样本和局限](testing.md)。
+
 ## 2027-01-02 下午：近距试用档 `near4-hold`
 
 桌面「稳锁 MRZH」仍从 `mrzh-steady` 启动，日志确认 `sync_policy=near4-hold`。只做了离线回放和无界面验证。下一次实战对照下方中午基准，重点看稳定段 40 px 内时间、连续保持 100 ms、快速反向和 `hold_px_x/y`，同时记录手感。若出现摆动，关闭面板，将 `configs/default.ini` 的 `near_policy` 改成 `balanced` 后重启即可恢复旧控制。精确归档仍用 `steady-20270102`。见 [回放结果](testing.md)。

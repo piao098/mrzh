@@ -43,7 +43,7 @@ def chest_drop(gap: int, screen_height: int) -> float:
     # Keep the correction flat across the usual 400–402 px measurement jitter.
     if gap <= 396 * scale:
         return base
-    return base + 18. * scale * min(1., (gap / scale - 396.) / 4.)
+    return base + 22. * scale * min(1., (gap / scale - 396.) / 4.)
 
 
 @dataclass(frozen=True)
@@ -551,7 +551,7 @@ def scan_video(source: Path, output: Path, every: int, max_examples: int,
                "in_frame_estimates": sum(p.torso_y is not None for _, group in hits for p in group),
                "example_images": examples, "red_threshold": red_threshold,
                "blue_threshold": blue_threshold,
-               "torso_estimate": "ring: chest82+down18; skull: curve394; scaled by display height"}
+               "torso_estimate": "ring: chest82+down22; skull: curve394; scaled by display height"}
     (output / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(summary, ensure_ascii=False, indent=2))
 

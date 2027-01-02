@@ -109,9 +109,9 @@ def verify_rings(proc):
             cv2.circle(image, (x, y), round(k*radius), ink, -1)
 
     assert round(chest_drop(150, 1080)) == 33
-    assert [round(chest_drop(g, 1440)) for g in (396, 398, 400, 401)] == [134, 144, 154, 155]
-    assert round(chest_drop(300, 1080)) == 116
-    for gap, radius, drop in [(180, 28, 37), (400, 63, 154)]:
+    assert [round(chest_drop(g, 1440)) for g in (396, 398, 400, 401)] == [134, 146, 158, 159]
+    assert round(chest_drop(300, 1080)) == 119
+    for gap, radius, drop in [(180, 28, 37), (400, 63, 158)]:
         image = np.full((640, 640, 4), 60, np.uint8)
         x, y = 320-gap//2, 240
         draw(image, x, y, radius, (162, 0, 255))
