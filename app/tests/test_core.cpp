@@ -39,44 +39,47 @@ int main(){
       return true;
     };
     auto tick=[&](int t){keys.tick(t,game,VK_XBUTTON1,emit);};
+    keys.configure(true,true,100,150);
+    assert(keys.hold_threshold()==150);
     keys.input(space,game,0);
     space.data.keyboard.Flags=RI_KEY_BREAK;
-    keys.input(space,game,48);
-    side.data.mouse.usButtonFlags=RI_MOUSE_BUTTON_4_DOWN;
-    keys.input(side,game,50);
-    tick(180);assert(sent.empty()); // Short press and original toggle pass through.
-    space.data.keyboard.Flags=0;
-    keys.input(space,game,200);
+    keys.input(space,game,80);
+    tick(149);assert(sent.empty()); // A short press never creates synthetic input.
+    tick(300);assert(sent.empty()&&keys.space_short_count()==1);
     side.data.mouse.usButtonFlags=RI_MOUSE_BUTTON_5_DOWN;
-    keys.input(side,game,220);
-    keys.input(space,game,250);
-    tick(269);assert(sent.empty());
-    tick(270);tick(290);
+    keys.input(side,game,1000);
+    tick(1149);assert(sent.empty());
+    tick(1150);assert((sent==std::vector<int>{-2}));
+    tick(1180);assert((sent==std::vector<int>{-2,2}));
     auto synthetic=space;
     synthetic.data.keyboard.Flags=RI_KEY_BREAK;
     synthetic.data.keyboard.ExtraInformation=mrzh::mouse_signature;
-    keys.input(synthetic,game,295);
-    tick(300);tick(320);
-    space.data.keyboard.Flags=RI_KEY_BREAK;
-    keys.input(space,game,345);
-    tick(370);tick(390);tick(420);
-    assert((sent==std::vector<int>{-1,-2,1,2,-2,2}));
-    keys.tick(490,nullptr,VK_XBUTTON1,emit);
-    keys.input(side,game,505);tick(620);
-    assert(sent.size()==6); // Re-entering with a held button cannot restart.
+    keys.input(synthetic,game,1181); // Program release must not cancel the physical hold.
+    tick(1250);assert((sent==std::vector<int>{-2,2,-2}));
+    tick(1280);assert((sent==std::vector<int>{-2,2,-2,2}));
     side.data.mouse.usButtonFlags=RI_MOUSE_BUTTON_5_UP;
-    keys.input(side,nullptr,625);
+    keys.input(side,game,1300);
+    tick(1500);assert(keys.side_count()==2&&keys.side_long_count()==1);
+    // A physical release during the hold gate cancels without a synthetic event.
     side.data.mouse.usButtonFlags=RI_MOUSE_BUTTON_5_DOWN;
-    keys.input(side,game,630);
-    keys.tick(700,game,VK_XBUTTON2,emit);
-    tick(730);assert(sent.size()==6);
-    keys.disconnect(side.header.hDevice);
-    keys.input(side,game,800);
-    tick(1800);tick(1801);tick(1820);
-    assert(sent.size()==8 && keys.side_count()==3);
-    keys.tick(1890,game,VK_XBUTTON1,[](const INPUT&){return false;});
-    tick(1920);assert(keys.failures()==1 && sent.size()==8);
-    std::cout<<"repeat: tap, concurrent holds, feedback, focus, rebind and stall passed\n";
+    keys.input(side,game,2000);
+    tick(2149);assert(sent.size()==4);
+    side.data.mouse.usButtonFlags=RI_MOUSE_BUTTON_5_UP;
+    keys.input(side,game,2149);
+    tick(2300);assert(sent.size()==4&&keys.side_short_count()==1);
+    // Focus loss cancels the pending repeat; a held key must be released and
+    // pressed again before it can qualify as a new long press.
+    keys.input(side,game,3000);
+    keys.tick(3200,nullptr,VK_XBUTTON1,emit);
+    side.data.mouse.usButtonFlags=RI_MOUSE_BUTTON_5_UP;
+    keys.input(side,nullptr,3210);
+    side.data.mouse.usButtonFlags=RI_MOUSE_BUTTON_5_DOWN;
+    keys.input(side,game,3220);
+    keys.tick(3370,game,VK_XBUTTON1,emit);
+    assert(sent.size()==5&&sent.back()==-2);
+    keys.tick(3400,game,VK_XBUTTON1,[](const INPUT&){return false;});
+    assert(keys.failures()==1);
+    std::cout<<"repeat: short gate, long transition, concurrent feedback, focus and stall passed\n";
   }
   {
     using namespace mrzh;

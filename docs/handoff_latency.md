@@ -2,7 +2,7 @@
 
 ## 2027-01-02 空格和前侧键连发
 
-桌面「稳锁 MRZH」重开生效。保留 `near4-hold`、`down22` 和开关键 5。两键在游戏前台独立于辅瞄工作，首次验证先看 `runs/mrzh.log` 设备注册和 `runs/mouse_diag.log` 的 `repeat total`。操作及关闭方法见[使用说明](usage_zh.md)。
+桌面「稳锁 MRZH」重开生效。保留 `near4-hold`、`down22` 和开关键 5。两键在游戏前台独立于辅瞄工作；150 ms 内松开不合成输入，超过后才进入连发。首次验证先看 `runs/mrzh.log` 的 `hold_ms=150` 和 `runs/mouse_diag.log` 的 `repeat total short/long`。操作及关闭方法见[使用说明](usage_zh.md)。
 
 ## 2027-01-02 14:47：极近落点微调
 

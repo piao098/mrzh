@@ -192,9 +192,13 @@ int main(int argc,char** argv){
     if(paired){
       const bool space=preview->keyboard_available()&&config.get_bool("repeat","space",true);
       const bool side=preview->raw_available()&&config.get_bool("repeat","side",true);
-      preview->repeat.configure(space,side,config.get_int("repeat","interval_ms",100));
+      const int repeat_interval=config.get_int("repeat","interval_ms",100);
+      const int repeat_hold=config.get_int("repeat","hold_ms",150);
+      preview->repeat.configure(space,side,repeat_interval,repeat_hold);
       runtime_log("repeat space="+std::to_string(space)+" xbutton2="+std::to_string(side)+
-                  " interval_ms="+std::to_string(preview->repeat.period())+" toggle="+std::to_string(hotkey.key()));
+                  " interval_ms="+std::to_string(preview->repeat.period())+
+                  " hold_ms="+std::to_string(preview->repeat.hold_threshold())+
+                  " toggle="+std::to_string(hotkey.key()));
     }
     overlay=std::make_unique<mrzh::OverlayWindow>(capture.capture_left(),capture.capture_top(),capture.capture_width(),capture.capture_height());
     if(!overlay->available()){preview->set_overlay_available(false,overlay->unavailable_reason());active.overlay_enabled=false;}else overlay->set_enabled(active.overlay_enabled);
@@ -259,14 +263,20 @@ int main(int argc,char** argv){
   auto previous=std::chrono::steady_clock::now(),diagnostic_previous=previous;int frames=0;bool frame_dumped=false;MouseDiagnostic mouse_diagnostic;mouse_diagnostic.reset(mouse_output);if(preview)mouse_diagnostic_log("session started; input="+input_mode+"; output=foreground_sendinput; target="+input_executable);
   auto panel_refresh_previous=previous-std::chrono::milliseconds(20);
   auto visual_refresh_previous=previous-std::chrono::milliseconds(33);
-  unsigned repeat_space=0,repeat_side=0,repeat_failed=0;
+  unsigned repeat_space=0,repeat_side=0,repeat_failed=0,repeat_space_short=0,repeat_side_short=0,repeat_space_long=0,repeat_side_long=0;
   auto repeat_log_previous=previous;
   const auto log_repeat=[&]{
     const auto& keys=preview->repeat;
-    if(keys.space_count()==repeat_space && keys.side_count()==repeat_side && keys.failures()==repeat_failed)return;
+    if(keys.space_count()==repeat_space && keys.side_count()==repeat_side && keys.failures()==repeat_failed &&
+       keys.space_short_count()==repeat_space_short && keys.side_short_count()==repeat_side_short &&
+       keys.space_long_count()==repeat_space_long && keys.side_long_count()==repeat_side_long)return;
     repeat_space=keys.space_count();repeat_side=keys.side_count();repeat_failed=keys.failures();
+    repeat_space_short=keys.space_short_count();repeat_side_short=keys.side_short_count();
+    repeat_space_long=keys.space_long_count();repeat_side_long=keys.side_long_count();
     mouse_diagnostic_log("repeat total space="+std::to_string(repeat_space)+" xbutton2="+
-                         std::to_string(repeat_side)+" failed="+std::to_string(repeat_failed));
+                         std::to_string(repeat_side)+" short="+std::to_string(repeat_space_short)+
+                         ","+std::to_string(repeat_side_short)+" long="+std::to_string(repeat_space_long)+
+                         ","+std::to_string(repeat_side_long)+" failed="+std::to_string(repeat_failed));
   };
   mrzh::Frame frame,incoming; // retain the previous crop by swapping buffers
   std::uint64_t capture_cursor=0;
