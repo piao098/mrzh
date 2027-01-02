@@ -1,5 +1,9 @@
 # 端到端延迟优化接手文档
 
+## 2027-01-02 极近双环上沿
+
+桌面「稳锁 MRZH」启动后看 `down24+top24`。在 `671eb8c` 基础上，1440p 极近落点最多再下移 2 px，胸口有效区最多向上增加 24 px。`focus_height=360` 仍表示基础高度。保留 `near4-hold` 和长按连发。回退时恢复 `671eb8c` 的 `python_test/skull_pair.py`、`app/src/main.cpp`、`scripts/check_pair.py` 并重建。见[离线复核](testing.md)。
+
 ## 2027-01-02 空格和前侧键连发
 
 桌面「稳锁 MRZH」重开生效。保留 `near4-hold`、`down22` 和开关键 5。两键在游戏前台独立于辅瞄工作；150 ms 内松开不合成输入，超过后才进入连发。首次验证先看 `runs/mrzh.log` 的 `hold_ms=150` 和 `runs/mouse_diag.log` 的 `repeat total short/long`。操作及关闭方法见[使用说明](usage_zh.md)。

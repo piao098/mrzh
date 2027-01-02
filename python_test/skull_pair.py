@@ -35,15 +35,23 @@ def torso_drop(gap: int, screen_height: int) -> float:
     return scale * drop
 
 
+def _close_weight(gap: int, scale: float) -> float:
+    # Flat across the usual 400–402 px measurement jitter.
+    return min(1., max(0., (gap / scale - 396.) / 4.))
+
+
+def ring_focus_top(top: int, gap: int, screen_height: int) -> int:
+    """Only the upper edge needs extra room when the rings rise at close range."""
+    scale = screen_height / 1440.
+    return max(0, top - round(24. * scale * _close_weight(gap, scale)))
+
+
 def chest_drop(gap: int, screen_height: int) -> float:
     """Use the fitted ring projection plus a close-range offset in display pixels."""
     scale = screen_height / 1440.
     base = scale * 43.83754 * (gap / (200. * scale)) ** 1.63759
     # Ring spacing saturates around 400 px while the visible chest keeps dropping.
-    # Keep the correction flat across the usual 400–402 px measurement jitter.
-    if gap <= 396 * scale:
-        return base
-    return base + 22. * scale * min(1., (gap / scale - 396.) / 4.)
+    return base + 24. * scale * _close_weight(gap, scale)
 
 
 @dataclass(frozen=True)
@@ -268,7 +276,9 @@ def detect_pairs(frame: np.ndarray, red_threshold: float = .79,
     for pair in sorted(candidates, key=lambda item: item.blue_score, reverse=True):
         if focus_size is not None:
             y = pair.torso_y
-            if y is None or not (left <= pair.torso_x < right and top <= y < bottom):
+            upper = (ring_focus_top(top, pair.blue_x - pair.red.x, screen_height)
+                     if pair.red.evidence == "ring" else top)
+            if y is None or not (left <= pair.torso_x < right and upper <= y < bottom):
                 outside += 1
                 continue
         duplicate = any(
@@ -372,7 +382,8 @@ def recover_ring(frame, anchor, screen_height, red_threshold, blue_threshold, fo
             ox, rays, quality = other
             rx, bx = (ox, round(x)) if blue else (round(x), ox)
             cx, cy = round((rx+bx)/2), round(y+chest_drop(bx-rx, screen_height))
-            if not (left <= cx < min(width, left+focus) and top <= cy < min(height, top+focus_height)):
+            upper = ring_focus_top(top, bx-rx, screen_height)
+            if not (left <= cx < min(width, left+focus) and upper <= cy < min(height, top+focus_height)):
                 continue
             rs, bs = (quality, score) if blue else (score, quality)
             size = round(d*1.12)
@@ -551,7 +562,7 @@ def scan_video(source: Path, output: Path, every: int, max_examples: int,
                "in_frame_estimates": sum(p.torso_y is not None for _, group in hits for p in group),
                "example_images": examples, "red_threshold": red_threshold,
                "blue_threshold": blue_threshold,
-               "torso_estimate": "ring: chest82+down22; skull: curve394; scaled by display height"}
+               "torso_estimate": "ring: chest82+down24; skull: curve394; scaled by display height"}
     (output / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(summary, ensure_ascii=False, indent=2))
 

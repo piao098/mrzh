@@ -10,7 +10,7 @@ import numpy as np
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root))
 from python_test.skull import _opencv_peaks, _pattern, _templates
-from python_test.skull_pair import RingTrace, chest_drop, detect_pairs, live_points, torso_drop
+from python_test.skull_pair import RingTrace, chest_drop, detect_pairs, live_points, ring_focus_top, torso_drop
 
 
 def verify_pixels(executable):
@@ -109,9 +109,9 @@ def verify_rings(proc):
             cv2.circle(image, (x, y), round(k*radius), ink, -1)
 
     assert round(chest_drop(150, 1080)) == 33
-    assert [round(chest_drop(g, 1440)) for g in (396, 398, 400, 401)] == [134, 146, 158, 159]
-    assert round(chest_drop(300, 1080)) == 119
-    for gap, radius, drop in [(180, 28, 37), (400, 63, 158)]:
+    assert [round(chest_drop(g, 1440)) for g in (396, 398, 400, 401)] == [134, 147, 160, 161]
+    assert round(chest_drop(300, 1080)) == 120
+    for gap, radius, drop in [(180, 28, 37), (400, 63, 160)]:
         image = np.full((640, 640, 4), 60, np.uint8)
         x, y = 320-gap//2, 240
         draw(image, x, y, radius, (162, 0, 255))
@@ -125,6 +125,20 @@ def verify_rings(proc):
         assert len(pairs) == 1 and pairs[0].red.evidence == "ring", pairs
         assert result[:3] == (1, pairs[0].torso_x, pairs[0].torso_y), result
         assert abs(result[1]-320) <= 1 and abs(result[2]-y-drop) <= 2, result
+        # The same high chest point is allowed only for near rings, including rechecks.
+        args = (1280, 1280, 1440, .79, .64, 512, 360)
+        trace = RingTrace()
+        for dy in (-192, -214, 188):
+            frame = np.full((1280, 1280, 4), 60, np.uint8)
+            row = 640 + dy - drop
+            draw(frame, 640-gap//2, row, radius, (162, 0, 255))
+            draw(frame, 640+gap//2, row, radius, (179, 255, 0))
+            trace.reset()
+            inside = gap == 400 and dy == -192
+            assert bool(trace(frame, *args, 0)[0]) == inside, (gap, dy)
+            if inside:
+                cv2.circle(frame, (640-gap//2, row), 22, (60, 60, 60), -1)
+                assert trace(frame, *args, 10)[7] == 2, "near upper margin lost on recheck"
         if gap == 180:
             clean = image.copy()
             draw(clean, x, y, radius, (162, 0, 255))
@@ -222,7 +236,9 @@ def video(proc, path, output, context=False):
                 if result[1] >= 0:
                     assert result[1:3] in [(p[0],p[1]) for p in expected]
                     assert focus_left <= result[1] < focus_left+focus
-                    assert focus_top <= result[2] < focus_top+focus
+                    point = next(p for p in expected if p[:2] == result[1:3])
+                    upper = ring_focus_top(focus_top, point[5]-point[3], 1440) if point[-1] else focus_top
+                    assert upper <= result[2] < focus_top+focus
                 else:
                     assert result[3:5] == (0,0)
                 rows.append((n,*result,max((p[5]-p[3] for p in expected), default=0)))
