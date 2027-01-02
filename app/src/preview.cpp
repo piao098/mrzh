@@ -72,26 +72,49 @@ PreviewWindow::PreviewWindow(int width,int height,int window_x,int window_y,cons
     calibrate_=CreateWindowW(L"BUTTON",L"手动标定",WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON,panel_x,y,145,34,window_,reinterpret_cast<HMENU>(static_cast<INT_PTR>(kCalibrate)),GetModuleHandleW(nullptr),nullptr);
     auto_calibrate_=CreateWindowW(L"BUTTON",L"程序标定",WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON,panel_x+160,y,145,34,window_,reinterpret_cast<HMENU>(static_cast<INT_PTR>(kAutoCalibrate)),GetModuleHandleW(nullptr),nullptr);
     calibration_label_=CreateWindowW(L"STATIC",L"标定前关辅瞄，站定，让准星右上方\n对着清晰的窗框或墙角，避开人物",WS_CHILD|WS_VISIBLE,panel_x,y+36,325,48,window_,nullptr,GetModuleHandleW(nullptr),nullptr);
-    RAWINPUTDEVICE device{1,2,RIDEV_INPUTSINK,window_};
+    RAWINPUTDEVICE device{1,2,RIDEV_INPUTSINK|RIDEV_DEVNOTIFY,window_};
     raw_available_=RegisterRawInputDevices(&device,1,sizeof(device))!=FALSE;
+    device.usUsage=6;
+    keyboard_available_=RegisterRawInputDevices(&device,1,sizeof(device))!=FALSE;
     if(!raw_available_)calibration_status(L"未接入物理鼠标，仅估计程序输出",false);
   }
   update_labels();
 }
 PreviewWindow::~PreviewWindow(){if(frame_dc_&&frame_old_bitmap_)SelectObject(frame_dc_,frame_old_bitmap_);if(frame_bitmap_)DeleteObject(frame_bitmap_);if(frame_dc_)DeleteDC(frame_dc_);if(window_&&IsWindow(window_))DestroyWindow(window_);if(status_font_)DeleteObject(status_font_);}
 HWND PreviewWindow::create_slider(int id,const wchar_t* name,int minimum,int maximum,int value,int y){const int x=preview_width_+18;CreateWindowW(L"STATIC",name,WS_CHILD|WS_VISIBLE,x,y,305,20,window_,reinterpret_cast<HMENU>(static_cast<INT_PTR>(id+100)),GetModuleHandleW(nullptr),nullptr);HWND slider=CreateWindowW(TRACKBAR_CLASSW,L"",WS_CHILD|WS_VISIBLE|TBS_HORZ|TBS_NOTICKS,x,y+19,305,30,window_,reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),GetModuleHandleW(nullptr),nullptr);SendMessageW(slider,TBM_SETRANGE,TRUE,MAKELONG(minimum,maximum));SendMessageW(slider,TBM_SETPOS,TRUE,value);return slider;}
-LRESULT CALLBACK PreviewWindow::window_proc(HWND window,UINT message,WPARAM wparam,LPARAM lparam){auto* self=reinterpret_cast<PreviewWindow*>(GetWindowLongPtrW(window,GWLP_USERDATA));if(message==WM_NCCREATE){self=static_cast<PreviewWindow*>(reinterpret_cast<CREATESTRUCTW*>(lparam)->lpCreateParams);SetWindowLongPtrW(window,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(self));}if(self && message==WM_INPUT && self->input_game_ && GetForegroundWindow()==self->input_game_){
+LRESULT CALLBACK PreviewWindow::window_proc(HWND window,UINT message,WPARAM wparam,LPARAM lparam){
+  auto* self=reinterpret_cast<PreviewWindow*>(GetWindowLongPtrW(window,GWLP_USERDATA));
+  if(message==WM_NCCREATE){
+    self=static_cast<PreviewWindow*>(reinterpret_cast<CREATESTRUCTW*>(lparam)->lpCreateParams);
+    SetWindowLongPtrW(window,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(self));
+  }
+  if(self && message==WM_INPUT_DEVICE_CHANGE && wparam==GIDC_REMOVAL)
+    self->repeat.disconnect(reinterpret_cast<HANDLE>(lparam));
+  if(self && message==WM_INPUT){
     RAWINPUT raw{};UINT bytes=sizeof(raw);
-    if(GetRawInputData(reinterpret_cast<HRAWINPUT>(lparam),RID_INPUT,&raw,&bytes,sizeof(RAWINPUTHEADER))==sizeof(raw)
-       && raw.header.dwType==RIM_TYPEMOUSE && raw.header.hDevice){
+    // Keyboard packets can be smaller than the RAWINPUT union.
+    const auto size=GetRawInputData(reinterpret_cast<HRAWINPUT>(lparam),RID_INPUT,&raw,&bytes,sizeof(RAWINPUTHEADER));
+    if(size!=UINT(-1) && raw.header.hDevice){
+      const auto fg=GetForegroundWindow();
       const auto& m=raw.data.mouse;
-      if(!(m.usFlags&MOUSE_MOVE_ABSOLUTE) && m.ulExtraInformation!=mouse_signature && (m.lLastX||m.lLastY)){
+      if(raw.header.dwType==RIM_TYPEKEYBOARD ||
+         (raw.header.dwType==RIM_TYPEMOUSE && (m.usButtonFlags&(RI_MOUSE_BUTTON_5_DOWN|RI_MOUSE_BUTTON_5_UP))))
+        self->repeat.input(raw,fg==self->repeat_game_?fg:nullptr,GetTickCount64());
+      if(raw.header.dwType==RIM_TYPEMOUSE && self->input_game_ && fg==self->input_game_ &&
+         !(m.usFlags&MOUSE_MOVE_ABSOLUTE) && m.ulExtraInformation!=mouse_signature && (m.lLastX||m.lLastY)){
         const DWORD lag=GetTickCount()-static_cast<DWORD>(GetMessageTime());
         if(lag<200)self->hand.record(std::chrono::steady_clock::now()-std::chrono::milliseconds(lag),{int(m.lLastX),int(m.lLastY)},true);
       }
     }
   }
   if(self&&message==WM_PAINT){PAINTSTRUCT ps{};HDC dc=BeginPaint(window,&ps);self->paint(dc);EndPaint(window,&ps);return 0;}if(self&&message==WM_HSCROLL){self->update_labels();return 0;}if(self&&message==WM_CTLCOLORSTATIC&&(reinterpret_cast<HWND>(lparam)==self->status_||reinterpret_cast<HWND>(lparam)==self->output_status_)){HDC dc=reinterpret_cast<HDC>(wparam);const bool output=reinterpret_cast<HWND>(lparam)==self->output_status_;SetTextColor(dc,output?(self->output_warning_?RGB(200,40,40):RGB(0,130,0)):(self->aim_enabled_?RGB(0,150,0):RGB(200,40,40)));SetBkColor(dc,GetSysColor(COLOR_BTNFACE));return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_BTNFACE));}if(self&&message==WM_COMMAND){const int id=LOWORD(wparam);if(id==kPathCombo&&HIWORD(wparam)==CBN_SELCHANGE)self->update_labels();else if(id==kCalibrate||id==kAutoCalibrate)self->calibration_request_=(id==kAutoCalibrate);else if(id==kSaveButton)self->save_request_=true;else if(id==kResetButton)self->reset_request_=true;else if(id==kBindButton)self->bind_request_=true;return 0;}if(self&&message==WM_CLOSE){self->close_reason_=L"关闭按钮";self->open_=false;return 0;}if(self&&message==WM_DESTROY){self->open_=false;return 0;}return DefWindowProcW(window,message,wparam,lparam);}
+void PreviewWindow::update_repeat(HWND game,int toggle,bool paused){
+  repeat_game_=game && !paused && GetForegroundWindow()==game && output_armed()?game:nullptr;
+  repeat.tick(GetTickCount64(),repeat_game_,toggle,[&](INPUT& event){
+    return GetForegroundWindow()==game && !(GetAsyncKeyState(VK_F12)&0x8000)
+           && SendInput(1,&event,sizeof(event))==1;
+  });
+}
 void PreviewWindow::read_mouse(HWND game){
   if(input_game_!=game){hand.reset();input_game_=game;}
   MSG msg{};

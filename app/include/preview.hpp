@@ -6,6 +6,7 @@
 #include <windows.h>
 #include "core.hpp"
 #include "sync.hpp"
+#include "repeat.hpp"
 #include "dxgi_capture.hpp"
 namespace mrzh {
 struct PanelSettings {
@@ -26,6 +27,9 @@ class PreviewWindow {
   bool pump();
   void read_mouse(HWND game);
   bool raw_available() const{return raw_available_;}
+  bool keyboard_available() const{return keyboard_available_;}
+  RepeatKeys repeat;
+  void update_repeat(HWND game,int toggle,bool paused);
   SentMotion hand;
   std::optional<bool> consume_calibration(); // true: program, false: hand
   void calibration_status(const std::wstring& status,bool running);
@@ -48,7 +52,8 @@ class PreviewWindow {
   void paint(HDC dc);
   HWND input_game_{},calibrate_{},auto_calibrate_{},calibration_label_{};
   std::optional<bool> calibration_request_;
-  bool raw_available_{};
+  bool raw_available_{},keyboard_available_{};
+  HWND repeat_game_{};
   HWND window_{},confidence_{},iou_{},aimmy_sensitivity_{},mouse_jitter_{},ema_smoothing_{},exponential_edge_boost_{},exponential_min_speed_{},y_rate_multiplier_{},max_speed_{},process_noise_{},measurement_noise_{},path_combo_{},ema_enable_{},class_combo_{},status_{},hotkey_label_{},bind_button_{},output_enable_{},output_status_{},overlay_enable_{};
   HFONT status_font_{};
   HDC frame_dc_{};

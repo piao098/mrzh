@@ -189,6 +189,13 @@ int main(int argc,char** argv){
    const int preview_height=std::max(1,static_cast<int>(std::lround(static_cast<double>(capture.capture_height())*preview_width/capture.capture_width())));
    const int window_x=place_left?capture.desktop_left()+edge_margin:capture.capture_right()+edge_margin;
     preview=std::make_unique<mrzh::PreviewWindow>(preview_width,preview_height,window_x,capture.desktop_top()+edge_margin,active,paired);
+    if(paired){
+      const bool space=preview->keyboard_available()&&config.get_bool("repeat","space",true);
+      const bool side=preview->raw_available()&&config.get_bool("repeat","side",true);
+      preview->repeat.configure(space,side,config.get_int("repeat","interval_ms",100));
+      runtime_log("repeat space="+std::to_string(space)+" xbutton2="+std::to_string(side)+
+                  " interval_ms="+std::to_string(preview->repeat.period())+" toggle="+std::to_string(hotkey.key()));
+    }
     overlay=std::make_unique<mrzh::OverlayWindow>(capture.capture_left(),capture.capture_top(),capture.capture_width(),capture.capture_height());
     if(!overlay->available()){preview->set_overlay_available(false,overlay->unavailable_reason());active.overlay_enabled=false;}else overlay->set_enabled(active.overlay_enabled);
     hotkey.start_sampling();
@@ -252,6 +259,15 @@ int main(int argc,char** argv){
   auto previous=std::chrono::steady_clock::now(),diagnostic_previous=previous;int frames=0;bool frame_dumped=false;MouseDiagnostic mouse_diagnostic;mouse_diagnostic.reset(mouse_output);if(preview)mouse_diagnostic_log("session started; input="+input_mode+"; output=foreground_sendinput; target="+input_executable);
   auto panel_refresh_previous=previous-std::chrono::milliseconds(20);
   auto visual_refresh_previous=previous-std::chrono::milliseconds(33);
+  unsigned repeat_space=0,repeat_side=0,repeat_failed=0;
+  auto repeat_log_previous=previous;
+  const auto log_repeat=[&]{
+    const auto& keys=preview->repeat;
+    if(keys.space_count()==repeat_space && keys.side_count()==repeat_side && keys.failures()==repeat_failed)return;
+    repeat_space=keys.space_count();repeat_side=keys.side_count();repeat_failed=keys.failures();
+    mouse_diagnostic_log("repeat total space="+std::to_string(repeat_space)+" xbutton2="+
+                         std::to_string(repeat_side)+" failed="+std::to_string(repeat_failed));
+  };
   mrzh::Frame frame,incoming; // retain the previous crop by swapping buffers
   std::uint64_t capture_cursor=0;
   unsigned timeouts=0;
@@ -296,6 +312,11 @@ int main(int argc,char** argv){
       }else {reset_pair();calibration.button(*pair,*preview,trace.directory().string(),*request);}
       if(calibration.running())runtime_log(*request?"program probe awaiting confirmation":"calibration started hand");
      }catch(const std::exception& e){calibration_error(e);}
+    }
+    preview->update_repeat(active_game,hotkey.key(),hotkey.capturing()||calibration.running());
+    if(loop_start-repeat_log_previous>=std::chrono::seconds(1)){
+      log_repeat();
+      repeat_log_previous=loop_start;
     }
    }
    if(overlay&&active.overlay_enabled&&std::chrono::steady_clock::now()>=next_order_check){
@@ -462,7 +483,7 @@ int main(int argc,char** argv){
    prior_visual_ms=elapsed_ms(visual_start,std::chrono::steady_clock::now());
   }
   latest_capture.reset();
-  if(preview){if(mouse_diagnostic.frames>0)mouse_diagnostic_log(mouse_diagnostic.summary());mouse_diagnostic_log("session stopped");active=preview->settings();if(!same_panel(active,saved)||hotkey.key()!=saved_hotkey)persist();}
+  if(preview){log_repeat();if(mouse_diagnostic.frames>0)mouse_diagnostic_log(mouse_diagnostic.summary());mouse_diagnostic_log("session stopped");active=preview->settings();if(!same_panel(active,saved)||hotkey.key()!=saved_hotkey)persist();}
   runtime_log("stopped normally after "+std::to_string(frames)+" frames");std::cout<<"completed_frames="<<frames<<'\n';return 0;
  }catch(const std::exception& e){runtime_log(std::string("fatal: ")+e.what());std::cerr<<"fatal: "<<e.what()<<'\n';if(!headless)MessageBoxW(nullptr,wide(std::string("程序遇到错误，详情已写入 runs\\mrzh.log：\n")+e.what()).c_str(),L"MRZH 运行错误",MB_OK|MB_ICONERROR);return 1;}
 }

@@ -15,9 +15,69 @@
 #include "config.hpp"
 #include "core.hpp"
 #include "hotkey.hpp"
+#include "repeat.hpp"
 #include "mouse_output.hpp"
 #include "trace.hpp"
 int main(){
+  {
+    mrzh::RepeatKeys keys;
+    HWND game=reinterpret_cast<HWND>(1);
+    RAWINPUT space{},side{};
+    space.header={RIM_TYPEKEYBOARD,sizeof(RAWINPUT),reinterpret_cast<HANDLE>(2)};
+    space.data.keyboard.VKey=VK_SPACE;
+    side.header={RIM_TYPEMOUSE,sizeof(RAWINPUT),reinterpret_cast<HANDLE>(3)};
+    side.data.mouse.usButtonFlags=RI_MOUSE_BUTTON_5_DOWN;
+    std::vector<int> sent;
+    auto emit=[&](const INPUT& e){
+      if(e.type==INPUT_KEYBOARD){
+        assert(e.ki.wScan==0x39 && (e.ki.dwFlags&KEYEVENTF_SCANCODE));
+        sent.push_back(e.ki.dwFlags&KEYEVENTF_KEYUP?-1:1);
+      }else{
+        assert(e.mi.mouseData==XBUTTON2);
+        sent.push_back(e.mi.dwFlags==MOUSEEVENTF_XUP?-2:2);
+      }
+      return true;
+    };
+    auto tick=[&](int t){keys.tick(t,game,VK_XBUTTON1,emit);};
+    keys.input(space,game,0);
+    space.data.keyboard.Flags=RI_KEY_BREAK;
+    keys.input(space,game,48);
+    side.data.mouse.usButtonFlags=RI_MOUSE_BUTTON_4_DOWN;
+    keys.input(side,game,50);
+    tick(180);assert(sent.empty()); // Short press and original toggle pass through.
+    space.data.keyboard.Flags=0;
+    keys.input(space,game,200);
+    side.data.mouse.usButtonFlags=RI_MOUSE_BUTTON_5_DOWN;
+    keys.input(side,game,220);
+    keys.input(space,game,250);
+    tick(269);assert(sent.empty());
+    tick(270);tick(290);
+    auto synthetic=space;
+    synthetic.data.keyboard.Flags=RI_KEY_BREAK;
+    synthetic.data.keyboard.ExtraInformation=mrzh::mouse_signature;
+    keys.input(synthetic,game,295);
+    tick(300);tick(320);
+    space.data.keyboard.Flags=RI_KEY_BREAK;
+    keys.input(space,game,345);
+    tick(370);tick(390);tick(420);
+    assert((sent==std::vector<int>{-1,-2,1,2,-2,2}));
+    keys.tick(490,nullptr,VK_XBUTTON1,emit);
+    keys.input(side,game,505);tick(620);
+    assert(sent.size()==6); // Re-entering with a held button cannot restart.
+    side.data.mouse.usButtonFlags=RI_MOUSE_BUTTON_5_UP;
+    keys.input(side,nullptr,625);
+    side.data.mouse.usButtonFlags=RI_MOUSE_BUTTON_5_DOWN;
+    keys.input(side,game,630);
+    keys.tick(700,game,VK_XBUTTON2,emit);
+    tick(730);assert(sent.size()==6);
+    keys.disconnect(side.header.hDevice);
+    keys.input(side,game,800);
+    tick(1800);tick(1801);tick(1820);
+    assert(sent.size()==8 && keys.side_count()==3);
+    keys.tick(1890,game,VK_XBUTTON1,[](const INPUT&){return false;});
+    tick(1920);assert(keys.failures()==1 && sent.size()==8);
+    std::cout<<"repeat: tap, concurrent holds, feedback, focus, rebind and stall passed\n";
+  }
   {
     using namespace mrzh;
     using namespace std::chrono;

@@ -1,5 +1,9 @@
 # 端到端延迟优化接手文档
 
+## 2027-01-02 空格和前侧键连发
+
+桌面「稳锁 MRZH」重开生效。保留 `near4-hold`、`down22` 和开关键 5。两键在游戏前台独立于辅瞄工作，首次验证先看 `runs/mrzh.log` 设备注册和 `runs/mouse_diag.log` 的 `repeat total`。操作及关闭方法见[使用说明](usage_zh.md)。
+
 ## 2027-01-02 14:47：极近落点微调
 
 用户认可 14:31 这局的跟踪手感，反馈极近落点偏高。重开「稳锁 MRZH」后核对 `near4-hold` 和 `down22`。对照版本是 `7443712`（同一控制、`down18`），回退本次改动只需恢复该版本的 `python_test/skull_pair.py`、`app/src/main.cpp`、`scripts/check_pair.py` 并重建。切换 `balanced` 只切换控制，不还原落点。见[样本和局限](testing.md)。
