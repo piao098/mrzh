@@ -14,7 +14,7 @@ import cv2
 import numpy as np
 
 from .scan import IMAGES, read_image, save_image
-from .skull import Badge, _face, _pattern, _planes, detect as detect_red
+from .skull import Badge, _face, _pattern, detect as detect_red
 
 
 # Legacy skull corrections every 25 px from 175 to 475 at 1440p.
@@ -36,9 +36,14 @@ def torso_drop(gap: int, screen_height: int) -> float:
 
 
 def chest_drop(gap: int, screen_height: int) -> float:
-    """Ring centres to chest, fitted in 1440p display pixels by scripts/chest.py."""
+    """Use the fitted ring projection plus a close-range offset in display pixels."""
     scale = screen_height / 1440.
-    return scale * 43.83754 * (gap / (200. * scale)) ** 1.63759
+    base = scale * 43.83754 * (gap / (200. * scale)) ** 1.63759
+    # Ring spacing saturates around 400 px while the visible chest keeps dropping.
+    # Keep the correction flat across the usual 400–402 px measurement jitter.
+    if gap <= 396 * scale:
+        return base
+    return base + 18. * scale * min(1., (gap / scale - 396.) / 4.)
 
 
 @dataclass(frozen=True)
@@ -99,8 +104,7 @@ def _ring_blue(frame, red, diameter, threshold):
     patch = frame[y0:red.y+round(.72*diameter), x0:red.x+round(4.1*diameter)]
     if not patch.size:
         return None
-    b, g, r = cv2.split(patch)[:3]
-    contrast = cv2.subtract(b, cv2.max(g, r))
+    contrast = _contrast(patch, True)
     best = None
     for x, y, d, score in _rings(contrast, .88*diameter, 1.12*diameter, threshold):
         cx, cy = x0+round(x), y0+round(y)
@@ -229,10 +233,11 @@ def detect_pairs(frame: np.ndarray, red_threshold: float = .79,
     # Weak skull matches include point markers and damage text on ring footage.
     # Only fall back on a positive skull identification.
     red_started = time.perf_counter()
-    planes = _planes(red_area) if min(red_area.shape[:2]) >= 24 else None
     rings = []
-    if planes is not None:
-        contrast = planes[1]
+    if min(red_area.shape[:2]) >= 24:
+        h, w = red_area.shape[:2]
+        small = cv2.resize(red_area, (w//2, h//2), interpolation=cv2.INTER_AREA)
+        contrast = _contrast(small, False)
         sx = red_area.shape[1] / contrast.shape[1]
         sy = red_area.shape[0] / contrast.shape[0]
         for x, y, d, score in _rings(contrast, 12, 94*screen_height/1440, red_threshold):
@@ -245,7 +250,7 @@ def detect_pairs(frame: np.ndarray, red_threshold: float = .79,
         if blue:
             candidates.append(BadgePair(red, *blue, height, screen_height))
     ring_ms = (time.perf_counter() - ring_start) * 1000.
-    red_candidates = [] if candidates else detect_red(red_area, red_threshold, planes=planes)
+    red_candidates = [] if candidates else detect_red(red_area, red_threshold)
     red_ms = (time.perf_counter() - red_started) * 1000.0 - ring_ms
     searches, matches, outside = len(rings), len(candidates), 0
     blue_started = time.perf_counter()
@@ -312,8 +317,10 @@ _spans = np.linspace(3., 3.32, 9)
 
 
 def _contrast(patch, blue):
-    b, g, r = cv2.split(patch)[:3]
-    return cv2.subtract(b, cv2.max(g, r)) if blue else cv2.subtract(r, cv2.max(g, b))
+    # Legacy side names: left #FF00A2, right #00FFB3. OpenCV hue uses half-degrees.
+    hue = 81 if blue else 161
+    hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
+    return cv2.inRange(hsv, (hue-6, 110, 90), (hue+6, 255, 255))
 
 
 def _partial_ring(frame, x, y, diameter, blue):
@@ -544,7 +551,7 @@ def scan_video(source: Path, output: Path, every: int, max_examples: int,
                "in_frame_estimates": sum(p.torso_y is not None for _, group in hits for p in group),
                "example_images": examples, "red_threshold": red_threshold,
                "blue_threshold": blue_threshold,
-               "torso_estimate": "ring: chest82; skull: curve394; scaled by display height"}
+               "torso_estimate": "ring: chest82+down18; skull: curve394; scaled by display height"}
     (output / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(summary, ensure_ascii=False, indent=2))
 

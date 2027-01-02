@@ -109,15 +109,17 @@ def verify_rings(proc):
             cv2.circle(image, (x, y), round(k*radius), ink, -1)
 
     assert round(chest_drop(150, 1080)) == 33
-    for gap, radius, drop in [(180, 28, 37), (400, 63, 136)]:
+    assert [round(chest_drop(g, 1440)) for g in (396, 398, 400, 401)] == [134, 144, 154, 155]
+    assert round(chest_drop(300, 1080)) == 116
+    for gap, radius, drop in [(180, 28, 37), (400, 63, 154)]:
         image = np.full((640, 640, 4), 60, np.uint8)
         x, y = 320-gap//2, 240
-        draw(image, x, y, radius, (86, 72, 255))
+        draw(image, x, y, radius, (162, 0, 255))
         cv2.circle(image, (x+round(.83*radius), y), round(.19*radius), (210, 140, 80), -1)
-        draw(image, x+gap, y+45, radius, (255, 153, 32))
+        draw(image, x+gap, y+45, radius, (179, 255, 0))
         assert replay(proc, image)[0] == 0, "cross-row match"
         image[:, 320:] = 60
-        draw(image, x+gap, y, radius, (255, 153, 32))
+        draw(image, x+gap, y, radius, (179, 255, 0))
         result = replay(proc, image)
         pairs = detect_pairs(cv2.cvtColor(image, cv2.COLOR_BGRA2BGR), screen_height=1440)
         assert len(pairs) == 1 and pairs[0].red.evidence == "ring", pairs
@@ -125,7 +127,7 @@ def verify_rings(proc):
         assert abs(result[1]-320) <= 1 and abs(result[2]-y-drop) <= 2, result
         if gap == 180:
             clean = image.copy()
-            draw(clean, x, y, radius, (86, 72, 255))
+            draw(clean, x, y, radius, (162, 0, 255))
             covered = clean.copy()
             cv2.circle(covered, (x, y), 10, (60, 60, 60), -1)
             args = (640, 640, 1440, .79, .64, 640, 640)
@@ -148,7 +150,7 @@ def verify_rings(proc):
             assert not trace(overlap, *args, 410)[0], "ambiguous pair"
             trace.reset()
             assert not trace(covered, *args, 420)[0]
-        cv2.circle(image, (x, y), radius, (86, 72, 255), -1)
+        cv2.circle(image, (x, y), radius, (162, 0, 255), -1)
         assert replay(proc, image)[0] == 0, "solid disc match"
     print("ring replay passed: shield, row, scale, solid disc, occlusion, missing, ambiguity, expiry")
 
