@@ -407,7 +407,20 @@ std::optional<Detection> SyncTrack::update(const std::vector<Detection>& points,
         const float weight=blend*ramp(1.f-2.f*h.stall)*ramp((span-10.f)/10.f);
         if(weight>0){
           row.approach[a]=weight;
-          row.lead[a]=std::lerp(row.lead[a],near_lead(row,a,ready,error[a],world[a]),weight);
+          float target_lead=near_lead(row,a,ready,error[a],world[a]);
+          if(row.policy==NearPolicy::hold && gap(*selected)>=396.f && lag>0.f){
+            // Only follow a sustained same-side miss backed by camera-corrected
+            // motion. This is a bounded change to one request, never an integral.
+            const float side=std::copysign(1.f,error[a]);
+            const float steady=ramp((ms(ready,segment_start_)-150.f)/30.f)*
+                ramp(lag/18.f)*ramp((span-24.f)/16.f)*weight;
+            const float support=steady*(1.f-row.closing[a])*(1.f-row.turn_cut[a])*
+                ramp((trend*side-12.f)/38.f);
+            const float extra=side*support*std::min(16.f,.5f*lag);
+            target_lead+=extra;
+            row.hold_px[a]=weight*extra;
+          }
+          row.lead[a]=std::lerp(row.lead[a],target_lead,weight);
           const float entry=(1.f-ramp((ms(ready,segment_start_)-120.f)/40.f))*ramp((span-30.f)/10.f);
           row.turn_cut[a]*=1.f-weight*(tight?1.f:entry);
         }

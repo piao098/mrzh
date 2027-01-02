@@ -187,6 +187,37 @@ int main(){
       for(int t=0;t<=300;t+=10)assert(step(t,{point(40,200)}));
       assert(z.catchup_gain[0]==0);
     }
+    // A sustained moving miss can earn a bounded lead, but a stationary
+    // offset or an already covered request must not create another send.
+    {
+      auto follow=[&](int gap,NearPolicy policy,float speed,bool automatic=false){
+        track.reset();
+        auto ring=point(40,gap);ring.badges->ring=true;
+        for(int t=0;t<=200;t+=10){
+          z={};z.policy=policy;
+          (automatic?z.automatic:z.hand).visible[0]=speed*t;
+          assert(track.update({ring},{},1,true,112,now+milliseconds(t),22,z));
+          if(t<=150)assert(z.hold_px==SentMotion::XY{});
+        }
+        return z;
+      };
+      const auto base=follow(400,NearPolicy::balanced,1);
+      const auto held=follow(400,NearPolicy::hold,1);
+      assert(held.hold_px[0]==16 && held.hold_px[1]==0);
+      assert(held.command[0]==base.command[0]+16);
+      SentMotion sent;
+      sent.record(now+milliseconds(198),{100,0});
+      assert(sent.limit(held.budget(now+milliseconds(200),{{1.686329f,1.146398f},22,30}),{40,0})[0]==0);
+      auto ring=point(15,400);ring.badges->ring=true;
+      z={};z.policy=NearPolicy::hold;z.hand.visible[0]=210;
+      assert(track.update({ring},{},1,true,112,now+milliseconds(210),22,z));
+      assert(z.closing[0]==1 && z.hold_px[0]==0);
+      for(int gap:{200,395})
+        assert(follow(gap,NearPolicy::hold,1).hold_px[0]==0);
+      assert(follow(400,NearPolicy::hold,0).hold_px[0]==0);
+      assert(follow(400,NearPolicy::hold,-1).hold_px[0]==0);
+      assert(follow(400,NearPolicy::hold,1,true).hold_px[0]==0 && z.stall[0]>.5f);
+    }
     // Close rings accelerate a confirmed vertical offset, not the first
     // frame, a closing gap, or motion already covered by pending credit.
     {

@@ -195,8 +195,10 @@ int main(int argc,char** argv){
   }
   const auto profile=config.get("control","near_policy","balanced");
   const auto policy=profile=="tight"?mrzh::NearPolicy::tight:
+                    profile=="hold"?mrzh::NearPolicy::hold:
                     profile=="near2"?mrzh::NearPolicy::near2:mrzh::NearPolicy::balanced;
   const auto label=policy==mrzh::NearPolicy::tight?"near3-tight":
+                   policy==mrzh::NearPolicy::hold?"near4-hold":
                    policy==mrzh::NearPolicy::near2?"near2":"near3-balanced";
   runtime_log("camera raw="+std::to_string(preview&&preview->raw_available())+" "+calibration.settings()+" sync_policy="+label+" motion_keys=caps");
   const auto calibration_error=[&](const std::exception& e){

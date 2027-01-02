@@ -31,7 +31,7 @@ class MotionHints {
   unsigned previous_{};
   std::optional<SentMotion::Time> dash_pressed_;
 };
-enum class NearPolicy { near2, balanced, tight };
+enum class NearPolicy { near2, balanced, tight, hold };
 struct SyncFrame {
   using XY=SentMotion::XY;
   SentMotion::Sample hand,automatic;
@@ -44,6 +44,7 @@ struct SyncFrame {
   float near_chase_y{}; // blend weight before turn reduction and send limits
   NearPolicy policy{NearPolicy::balanced};
   XY approach{};
+  XY hold_px{}; // signed change in lead, before pending credit and send limits
   bool fresh{true},tracking_active{true};
   SentMotion::XY pending() const{return {automatic.pending[0]+hand.pending[0],automatic.pending[1]+hand.pending[1]};}
   static SentMotion::Response output_response(SentMotion::Response measured);

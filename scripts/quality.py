@@ -142,7 +142,7 @@ if __name__=='__main__':
     cli.add_argument('--last',type=int)
     cli.add_argument('--ring',action='store_true',help='Treat untagged legacy recordings as rings')
     cli.add_argument('--bench',action='store_true',help='Time native control in the current replay driver')
-    cli.add_argument('--policy',choices=['near2','balanced','tight'],default='balanced')
+    cli.add_argument('--policy',choices=['near2','balanced','tight','hold'],default='balanced')
     cli.add_argument('--exe',default='build/tracking.exe')
     cli.add_argument('--previous',help='Same replay driver linked with 0683492')
     cli.add_argument('--prior',help='Same replay driver linked with c4b17a3')

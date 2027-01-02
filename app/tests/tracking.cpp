@@ -33,6 +33,7 @@ int main(int argc,char** argv){
     else if(arg=="--badges")badges=true;
     else if(arg=="--turn")reversal=true;
     else if(arg=="--tight")policy=NearPolicy::tight;
+    else if(arg=="--hold")policy=NearPolicy::hold;
     else if(arg=="--near2")policy=NearPolicy::near2;
     else return 1;
   }
