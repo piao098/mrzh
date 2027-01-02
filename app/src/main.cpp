@@ -155,7 +155,7 @@ int main(int argc,char** argv){
       active.confidence,active.iou,config.get_bool("model","use_cuda",true)&&!force_cpu);
   }
   const std::string provider=paired?"skull_pair":person->provider();
-  const std::string detector_name=paired?"ring_chest82+curve394+arc24+down24+top24":model.string();
+  const std::string detector_name=paired?"ring_chest82+curve394+arc24+down24+top120":model.string();
   mrzh::AimmyPointerMotion controller(movement_path(active.movement_path),active.aimmy_sensitivity,active.ema_enabled,active.ema_smoothing,active.exponential_edge_boost,active.exponential_min_speed);std::mt19937 jitter_rng(std::random_device{}());
   mrzh::KalmanTracker tracker(active.process_noise,active.measurement_noise);mrzh::TargetLock target_lock;
   mrzh::SyncTrack sync;

@@ -43,7 +43,7 @@ def _close_weight(gap: int, scale: float) -> float:
 def ring_focus_top(top: int, gap: int, screen_height: int) -> int:
     """Only the upper edge needs extra room when the rings rise at close range."""
     scale = screen_height / 1440.
-    return max(0, top - round(24. * scale * _close_weight(gap, scale)))
+    return max(0, top - round(120. * scale * _close_weight(gap, scale)))
 
 
 def chest_drop(gap: int, screen_height: int) -> float:

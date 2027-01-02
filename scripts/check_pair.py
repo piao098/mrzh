@@ -128,13 +128,13 @@ def verify_rings(proc):
         # The same high chest point is allowed only for near rings, including rechecks.
         args = (1280, 1280, 1440, .79, .64, 512, 360)
         trace = RingTrace()
-        for dy in (-192, -214, 188):
+        for dy in (-192, -296, -304, 188):
             frame = np.full((1280, 1280, 4), 60, np.uint8)
             row = 640 + dy - drop
             draw(frame, 640-gap//2, row, radius, (162, 0, 255))
             draw(frame, 640+gap//2, row, radius, (179, 255, 0))
             trace.reset()
-            inside = gap == 400 and dy == -192
+            inside = gap == 400 and -300 <= dy < 180
             assert bool(trace(frame, *args, 0)[0]) == inside, (gap, dy)
             if inside:
                 cv2.circle(frame, (640-gap//2, row), 22, (60, 60, 60), -1)
